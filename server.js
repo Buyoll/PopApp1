@@ -227,7 +227,7 @@ function seedInitialData() {
       ],
       earnings: 18400,
       jobs: 14,
-      photoLabels: ['Skin Fade', 'Beard Lineup', 'Taper Cut', 'Kids Trim'],
+      photoLabels: ['Skin Fade', 'Beard Lineup'],
     },
     {
       name: 'Mary N.',
@@ -253,7 +253,7 @@ function seedInitialData() {
       ],
       earnings: 22100,
       jobs: 19,
-      photoLabels: ['Pipe Repair', 'Tap Install', 'Sink Drain', 'Valve Fix'],
+      photoLabels: ['Pipe Repair', 'Tap Install'],
     },
     {
       name: 'Joel O.',
@@ -279,7 +279,7 @@ function seedInitialData() {
       ],
       earnings: 15600,
       jobs: 11,
-      photoLabels: ['Socket Setup', 'LED Ceiling', 'Breaker Box', 'Wiring Check'],
+      photoLabels: ['Socket Setup', 'LED Ceiling'],
     },
     {
       name: 'Lucy W.',
@@ -305,7 +305,7 @@ function seedInitialData() {
       ],
       earnings: 29800,
       jobs: 24,
-      photoLabels: ['Box Braids', 'Cornrows', 'Passion Twists', 'Knotless'],
+      photoLabels: ['Box Braids', 'Cornrows'],
     },
   ];
 
@@ -344,6 +344,7 @@ function seedInitialData() {
       incallPrice: p.incallPrice,
       outcallPrice: p.outcallPrice,
       contactPref: 'Clients call me',
+      posted: true,
       isLive: true,
       locationOn: true,
       invisible: false,
@@ -437,6 +438,9 @@ function seedInitialData() {
       coinBalance: 0,
       locationOn: true,
       invisible: false,
+      discreet: false,
+      revealPhone: false,
+      phone: '',
       lat: coords.lat,
       lng: coords.lng,
       createdAt: now,
@@ -540,11 +544,12 @@ function serializeProvider(row, includePrivatePhone = false, distanceOverride, v
     incallPrice: row.incallPrice,
     outcallPrice: row.outcallPrice,
     contactPref: row.contactPref,
+    posted: Boolean(row.posted),
     live:
+      Boolean(row.posted) &&
       Boolean(row.isLive) &&
       !row.blacklisted &&
       subscribed &&
-      photos.length >= 1 &&
       Boolean(row.locationOn) &&
       !row.invisible,
     locationOn: Boolean(row.locationOn),
@@ -807,7 +812,7 @@ io.on('connection', (socket) => {
     }
     const u = users.get(payload.userId);
     if (u) {
-      socket.data.invisible = Boolean(u.invisible);
+      socket.data.invisible = Boolean(u.invisible || u.discreet);
     }
     socket.join(`user:${payload.userId}`);
     if (payload.adminUnlocked) {
@@ -827,7 +832,10 @@ io.on('connection', (socket) => {
     socket.data.invisible = inv;
     if (socket.data.userId) {
       const u = users.get(socket.data.userId);
-      if (u) u.invisible = inv;
+      if (u) {
+        u.invisible = inv;
+        if (u.role === 'public') u.discreet = inv;
+      }
       const p = findProviderByUserId(socket.data.userId);
       if (p) p.invisible = inv;
     }
@@ -862,12 +870,16 @@ io.on('connection', (socket) => {
     socket.data.lastLng = lng;
 
     let isBlacklisted = false;
+    let movedProvider = null;
     if (socket.data.userId) {
       const u = users.get(socket.data.userId);
       if (u) {
         u.lat = lat;
         u.lng = lng;
         u.locationOn = true;
+        if (u.role === 'public' && (u.discreet || u.invisible)) {
+          socket.data.invisible = true;
+        }
       }
       const p = findProviderByUserId(socket.data.userId);
       if (p) {
@@ -875,6 +887,10 @@ io.on('connection', (socket) => {
         p.lng = lng;
         p.locationOn = true;
         isBlacklisted = Boolean(p.blacklisted);
+        if (p.posted && isProviderSubscribed(p) && !p.blacklisted && !p.invisible) {
+          p.isLive = true;
+          movedProvider = p;
+        }
       }
     }
 
@@ -887,6 +903,16 @@ io.on('connection', (socket) => {
         role: socket.data.role || 'public',
         blacklisted: isBlacklisted,
         updatedAt: Date.now(),
+      });
+    }
+
+    if (movedProvider) {
+      broadcast('provider:moved', {
+        providerId: movedProvider.id,
+        lat: movedProvider.lat,
+        lng: movedProvider.lng,
+        live: true,
+        posted: true,
       });
     }
 
@@ -964,6 +990,9 @@ app.post('/api/auth/register', (req, res) => {
     coinBalance: 0,
     locationOn: false,
     invisible: false,
+    discreet: false,
+    revealPhone: false,
+    phone: '',
     lat: coords.lat,
     lng: coords.lng,
     createdAt: Date.now(),
@@ -989,6 +1018,10 @@ app.post('/api/auth/register', (req, res) => {
       coinBalance: 0,
       locationOn: false,
       invisible: false,
+      discreet: false,
+      appearOnMap: true,
+      revealPhone: false,
+      phone: '',
       lat: coords.lat,
       lng: coords.lng,
     },
@@ -1033,6 +1066,10 @@ app.post('/api/auth/login', (req, res) => {
       coinBalance: Number(user.coinBalance || 0),
       locationOn: Boolean(user.locationOn),
       invisible: Boolean(user.invisible),
+      discreet: Boolean(user.discreet),
+      appearOnMap: !Boolean(user.discreet || user.invisible),
+      revealPhone: Boolean(user.revealPhone),
+      phone: String(user.phone || ''),
       lat: user.lat ?? NAIROBI_CENTER.lat,
       lng: user.lng ?? NAIROBI_CENTER.lng,
     },
@@ -1054,6 +1091,9 @@ app.post('/api/auth/guest', (req, res) => {
     coinBalance: 0,
     locationOn: false,
     invisible: false,
+    discreet: false,
+    revealPhone: false,
+    phone: '',
     lat: NAIROBI_CENTER.lat,
     lng: NAIROBI_CENTER.lng,
     createdAt: Date.now(),
@@ -1078,6 +1118,10 @@ app.post('/api/auth/guest', (req, res) => {
       coinBalance: 0,
       locationOn: false,
       invisible: false,
+      discreet: false,
+      appearOnMap: true,
+      revealPhone: false,
+      phone: '',
       lat: NAIROBI_CENTER.lat,
       lng: NAIROBI_CENTER.lng,
     },
@@ -1144,8 +1188,13 @@ app.post('/api/auth/role', requireAuth, (req, res) => {
       role,
       isGuest: session.isGuest,
       adminUnlocked: session.adminUnlocked,
+      coinBalance: Number(userRow?.coinBalance || 0),
       locationOn: Boolean(userRow?.locationOn),
       invisible: Boolean(userRow?.invisible),
+      discreet: Boolean(userRow?.discreet),
+      appearOnMap: !Boolean(userRow?.discreet || userRow?.invisible),
+      revealPhone: Boolean(userRow?.revealPhone),
+      phone: String(userRow?.phone || ''),
       lat: userRow?.lat ?? NAIROBI_CENTER.lat,
       lng: userRow?.lng ?? NAIROBI_CENTER.lng,
     },
@@ -1165,25 +1214,31 @@ app.post('/api/location', requireAuth, (req, res) => {
   if (u) {
     u.locationOn = on;
     u.invisible = inv;
+    if (u.role === 'public' && typeof invisible === 'boolean') {
+      u.discreet = inv;
+    }
     u.lat = cleanLat;
     u.lng = cleanLng;
   }
 
   const myProvider = findProviderByUserId(session.userId);
   if (myProvider) {
-    const photoCount = getProviderPhotos(myProvider.id).length;
     myProvider.locationOn = on;
     myProvider.invisible = inv;
     myProvider.isLive =
-      on && !inv && !myProvider.blacklisted && isProviderSubscribed(myProvider) && photoCount >= 1;
+      Boolean(myProvider.posted) &&
+      on &&
+      !inv &&
+      !myProvider.blacklisted &&
+      isProviderSubscribed(myProvider);
     myProvider.lat = cleanLat;
     myProvider.lng = cleanLng;
   }
 
   for (const s of io.sockets.sockets.values()) {
     if (s.data.userId === session.userId) {
-      s.data.invisible = inv;
-      if (!on || inv || myProvider?.blacklisted) {
+      s.data.invisible = inv || Boolean(u?.role === 'public' && u?.discreet);
+      if (!on || s.data.invisible || myProvider?.blacklisted) {
         userLocations.delete(s.id);
       } else {
         s.data.lastLat = cleanLat;
@@ -1198,9 +1253,93 @@ app.post('/api/location', requireAuth, (req, res) => {
       }
     }
   }
+  if (myProvider && myProvider.posted && myProvider.isLive && !myProvider.blacklisted && !myProvider.invisible) {
+    broadcast('provider:moved', {
+      providerId: myProvider.id,
+      lat: myProvider.lat,
+      lng: myProvider.lng,
+      live: true,
+      posted: true,
+    });
+  }
   pushNearbyUpdates();
   broadcast('presence:updated', { userId: session.userId, locationOn: on, invisible: inv });
   res.json({ locationOn: on, invisible: inv, lat: cleanLat, lng: cleanLng });
+});
+
+app.post('/api/public/settings', requireAuth, (req, res) => {
+  const session = req.session;
+  const u = users.get(session.userId);
+  if (!u) {
+    res.status(401).json({ error: 'User account not found' });
+    return;
+  }
+
+  const { appearOnMap, discreet, revealPhone, phone, locationOn, lat, lng } = req.body || {};
+
+  if (typeof phone === 'string') {
+    const cleanPhone = phone.replace(/[^\d+\s()-]/g, '').trim().slice(0, 24);
+    u.phone = cleanPhone;
+  }
+
+  if (typeof revealPhone === 'boolean') {
+    if (revealPhone && u.phone.replace(/\D/g, '').length < 9) {
+      res.status(400).json({ error: 'Enter a valid mobile number before enabling Reveal phone number' });
+      return;
+    }
+    u.revealPhone = revealPhone;
+  }
+
+  let nextDiscreet = Boolean(u.discreet);
+  if (typeof discreet === 'boolean') {
+    nextDiscreet = discreet;
+  } else if (typeof appearOnMap === 'boolean') {
+    nextDiscreet = !appearOnMap;
+  }
+  u.discreet = nextDiscreet;
+  u.invisible = nextDiscreet;
+
+  if (typeof locationOn === 'boolean') {
+    u.locationOn = locationOn;
+  }
+  if (typeof lat === 'number' && Number.isFinite(lat) && lat >= -90 && lat <= 90) {
+    u.lat = lat;
+  }
+  if (typeof lng === 'number' && Number.isFinite(lng) && lng >= -180 && lng <= 180) {
+    u.lng = lng;
+  }
+
+  for (const s of io.sockets.sockets.values()) {
+    if (s.data.userId === session.userId) {
+      s.data.invisible = nextDiscreet;
+      if (!u.locationOn || nextDiscreet) {
+        userLocations.delete(s.id);
+      } else {
+        s.data.lastLat = u.lat;
+        s.data.lastLng = u.lng;
+        userLocations.set(s.id, {
+          lat: u.lat,
+          lng: u.lng,
+          role: 'public',
+          blacklisted: false,
+          updatedAt: Date.now(),
+        });
+      }
+    }
+  }
+  pushNearbyUpdates();
+  broadcast('presence:updated', { userId: session.userId, locationOn: u.locationOn, discreet: nextDiscreet });
+
+  res.json({
+    ok: true,
+    settings: {
+      locationOn: Boolean(u.locationOn),
+      discreet: Boolean(u.discreet),
+      appearOnMap: !Boolean(u.discreet),
+      revealPhone: Boolean(u.revealPhone),
+      phone: String(u.phone || ''),
+    },
+  });
 });
 
 app.get('/api/admin/status', requireAuth, (req, res) => {
@@ -1379,13 +1518,21 @@ app.get('/api/bootstrap', (req, res) => {
             d: o.distanceLabel,
             p: o.price,
             providerId: o.providerId,
+            clientPhone: o.clientPhone || null,
           }))
       : [];
 
   const nearbyCustomers =
     userLocationOn && mySubscribed
       ? Array.from(users.values())
-          .filter((u) => u.role === 'public' && u.locationOn && !u.invisible && u.id !== session.userId)
+          .filter(
+            (u) =>
+              u.role === 'public' &&
+              u.locationOn &&
+              !u.discreet &&
+              !u.invisible &&
+              u.id !== session.userId
+          )
           .map((c) => {
             const dist = Math.round(haversineMeters(userLat, userLng, c.lat ?? NAIROBI_CENTER.lat, c.lng ?? NAIROBI_CENTER.lng));
             return {
@@ -1395,6 +1542,8 @@ app.get('/api/bootstrap', (req, res) => {
               distanceM: dist,
               lat: c.lat ?? NAIROBI_CENTER.lat,
               lng: c.lng ?? NAIROBI_CENTER.lng,
+              revealPhone: Boolean(c.revealPhone),
+              phone: c.revealPhone && c.phone ? c.phone : null,
             };
           })
           .filter((c) => c.distanceM <= 100 || c.id.startsWith('pub-seed-'))
@@ -1417,10 +1566,11 @@ app.get('/api/bootstrap', (req, res) => {
   const visibleProviders = userLocationOn
     ? allSerialized.filter(
         (p) =>
+          p.posted &&
+          p.subscribed &&
           p.locationOn &&
           !p.blacklisted &&
           !providers.get(p.id)?.invisible &&
-          p.photoCount >= 1 &&
           (p.d <= 100 || !p.userId)
       )
     : [];
@@ -1437,6 +1587,10 @@ app.get('/api/bootstrap', (req, res) => {
       coinBalance: Number(userRow?.coinBalance || 0),
       locationOn: userLocationOn,
       invisible: userInvisible,
+      discreet: Boolean(userRow?.discreet || userInvisible),
+      appearOnMap: !Boolean(userRow?.discreet || userInvisible),
+      revealPhone: Boolean(userRow?.revealPhone),
+      phone: String(userRow?.phone || ''),
       lat: userLat,
       lng: userLng,
     },
@@ -1454,6 +1608,7 @@ app.get('/api/bootstrap', (req, res) => {
       earnings: myProviderRow ? myProviderRow.earnings : 0,
       jobs: myProviderRow ? myProviderRow.jobsCount : 0,
       balance: myProviderRow ? myProviderRow.walletBalance : 0,
+      posted: mySerializedProvider ? mySerializedProvider.posted : false,
       live: mySerializedProvider ? mySerializedProvider.live : false,
       subscribed: mySubscribed,
       blacklisted: Boolean(myProviderRow?.blacklisted),
@@ -1570,6 +1725,9 @@ app.post('/api/providers/profile', (req, res) => {
       coinBalance: 0,
       locationOn: false,
       invisible: false,
+      discreet: false,
+      revealPhone: false,
+      phone: '',
       lat: NAIROBI_CENTER.lat,
       lng: NAIROBI_CENTER.lng,
       createdAt: Date.now(),
@@ -1712,6 +1870,7 @@ app.post('/api/providers/profile', (req, res) => {
       incallPrice: parsedIncall,
       outcallPrice: parsedOutcall,
       contactPref: cleanContact,
+      posted: false,
       isLive: false,
       locationOn: locOn,
       invisible: inv,
@@ -1725,7 +1884,11 @@ app.post('/api/providers/profile', (req, res) => {
       createdAt: Date.now(),
     };
 
-    const rawPhotos = Array.isArray(uploadedPhotos) ? uploadedPhotos.slice(0, 4) : [];
+    if (Array.isArray(uploadedPhotos) && uploadedPhotos.length > 2) {
+      res.status(400).json({ error: 'Maximum 2 photos allowed (min 1, max 2)' });
+      return;
+    }
+    const rawPhotos = Array.isArray(uploadedPhotos) ? uploadedPhotos.slice(0, 2) : [];
     const parsedPhotos = [];
     for (const item of rawPhotos) {
       const rawUrl = typeof item?.dataUrl === 'string' ? item.dataUrl.trim() : typeof item === 'string' ? item.trim() : '';
@@ -1763,7 +1926,7 @@ app.post('/api/providers/profile', (req, res) => {
       session.userId,
       newId,
       'Activate your subscription',
-      'Deposit KES 250 via M-Pesa in your Wallet (or use gifted coins), wait for admin approval, and subscribe to go live.'
+      'Deposit KES 250 via M-Pesa in your Wallet (or use gifted coins), subscribe, and click POST to appear on the map & service provider list.'
     );
   }
 
@@ -1783,12 +1946,95 @@ app.post('/api/providers/profile', (req, res) => {
             coinBalance: Number(userRow.coinBalance || 0),
             locationOn: Boolean(userRow.locationOn),
             invisible: Boolean(userRow.invisible),
+            discreet: Boolean(userRow.discreet),
+            appearOnMap: !Boolean(userRow.discreet || userRow.invisible),
+            revealPhone: Boolean(userRow.revealPhone),
+            phone: String(userRow.phone || ''),
             lat: userRow.lat ?? NAIROBI_CENTER.lat,
             lng: userRow.lng ?? NAIROBI_CENTER.lng,
           },
         }
       : {}),
   });
+});
+
+app.post('/api/providers/post', requireAuth, (req, res) => {
+  const session = req.session;
+  const myProvider = findProviderByUserId(session.userId);
+  if (!myProvider) {
+    res.status(400).json({ error: 'Set up your service provider profile first' });
+    return;
+  }
+  if (myProvider.blacklisted) {
+    res.status(403).json({ error: 'Your account is blacklisted by admin.' });
+    return;
+  }
+  if (!isProviderSubscribed(myProvider)) {
+    res.status(403).json({ error: 'Subscribe first (KES 250) before posting to the map and provider list.' });
+    return;
+  }
+
+  const { lat, lng } = req.body || {};
+  const userRow = users.get(session.userId);
+  const nextLat =
+    typeof lat === 'number' && Number.isFinite(lat) && lat >= -90 && lat <= 90
+      ? lat
+      : myProvider.lat ?? userRow?.lat ?? NAIROBI_CENTER.lat;
+  const nextLng =
+    typeof lng === 'number' && Number.isFinite(lng) && lng >= -180 && lng <= 180
+      ? lng
+      : myProvider.lng ?? userRow?.lng ?? NAIROBI_CENTER.lng;
+
+  myProvider.posted = true;
+  myProvider.isLive = true;
+  myProvider.locationOn = true;
+  myProvider.invisible = false;
+  myProvider.lat = nextLat;
+  myProvider.lng = nextLng;
+
+  if (userRow) {
+    userRow.locationOn = true;
+    userRow.invisible = false;
+    userRow.lat = nextLat;
+    userRow.lng = nextLng;
+  }
+
+  for (const s of io.sockets.sockets.values()) {
+    if (s.data.userId === session.userId) {
+      s.data.role = 'provider';
+      s.data.invisible = false;
+      s.data.lastLat = nextLat;
+      s.data.lastLng = nextLng;
+      userLocations.set(s.id, {
+        lat: nextLat,
+        lng: nextLng,
+        role: 'provider',
+        blacklisted: false,
+        updatedAt: Date.now(),
+      });
+    }
+  }
+  pushNearbyUpdates();
+
+  alerts.unshift({
+    id: nextAlertId++,
+    provider_id: myProvider.id,
+    message: 'posted profile and is live on the map',
+    time_label: 'Just now',
+    created_at: Date.now(),
+  });
+
+  const serialized = serializeProvider(myProvider, true);
+  broadcast('providers:changed', serializeProvider(myProvider, false));
+  broadcast('provider:moved', {
+    providerId: myProvider.id,
+    lat: myProvider.lat,
+    lng: myProvider.lng,
+    live: true,
+    posted: true,
+  });
+
+  res.json({ ok: true, profile: serialized });
 });
 
 app.post('/api/providers/badges', requireAuth, (req, res) => {
@@ -1852,8 +2098,8 @@ app.post('/api/providers/photos', requireAuth, (req, res) => {
   }
 
   const currentPhotos = getProviderPhotos(myProvider.id);
-  if (currentPhotos.length >= 4) {
-    res.status(400).json({ error: 'Maximum 4 photos allowed. Remove a photo first to upload another.' });
+  if (currentPhotos.length >= 2) {
+    res.status(400).json({ error: 'Maximum 2 photos allowed. Remove a photo first to upload another.' });
     return;
   }
 
@@ -1884,7 +2130,7 @@ app.post('/api/providers/photos', requireAuth, (req, res) => {
 
   const photos = getProviderPhotos(myProvider.id);
   if (
-    photos.length >= 1 &&
+    myProvider.posted &&
     isProviderSubscribed(myProvider) &&
     !myProvider.blacklisted &&
     myProvider.locationOn &&
@@ -1929,7 +2175,7 @@ app.delete('/api/providers/photos/:photoId', requireAuth, (req, res) => {
 
   const currentCount = getProviderPhotos(myProvider.id).length;
   if (currentCount <= 1) {
-    res.status(400).json({ error: 'Keep at least 1 photo on your profile' });
+    res.status(400).json({ error: 'Keep at least 1 photo on your profile (min 1, max 2)' });
     return;
   }
 
@@ -1941,9 +2187,6 @@ app.delete('/api/providers/photos/:photoId', requireAuth, (req, res) => {
   providerPhotos.delete(photoId);
 
   const remaining = getProviderPhotos(myProvider.id).length;
-  if (remaining < 1) {
-    myProvider.isLive = false;
-  }
   broadcast('providers:changed', { providerId: myProvider.id });
   res.json({ ok: true, photoCount: remaining });
 });
@@ -1967,8 +2210,8 @@ app.post('/api/providers/live', requireAuth, (req, res) => {
       res.status(403).json({ error: 'Subscription expired. Subscribe in Wallet first.' });
       return;
     }
-    if (getProviderPhotos(row.id).length < 1) {
-      res.status(400).json({ error: 'Upload at least 1 photo before going live.' });
+    if (!row.posted) {
+      res.status(400).json({ error: 'Click POST in Wallet to publish your profile on the map first.' });
       return;
     }
     if (!row.locationOn) {
@@ -2003,8 +2246,8 @@ app.post('/api/provider/offer', requireAuth, (req, res) => {
     res.status(403).json({ error: 'Subscription expired. Renew in Wallet to offer services.' });
     return;
   }
-  if (getProviderPhotos(myProvider.id).length < 1) {
-    res.status(400).json({ error: 'Upload at least 1 photo before offering services.' });
+  if (!myProvider.posted) {
+    res.status(400).json({ error: 'Click POST in Wallet to publish your profile first.' });
     return;
   }
   if (!myProvider.locationOn) {
@@ -2013,7 +2256,7 @@ app.post('/api/provider/offer', requireAuth, (req, res) => {
   }
 
   const targetCustomer = users.get(String(customerUserId || ''));
-  if (!targetCustomer || targetCustomer.role !== 'public' || !targetCustomer.locationOn || targetCustomer.invisible) {
+  if (!targetCustomer || targetCustomer.role !== 'public' || !targetCustomer.locationOn || targetCustomer.discreet || targetCustomer.invisible) {
     res.status(404).json({ error: 'Customer is no longer nearby or location is off' });
     return;
   }
@@ -2107,7 +2350,7 @@ app.get('/api/chat/:providerId', requireAuth, (req, res) => {
   const providerId = Number(req.params.providerId);
   const userId = req.session.userId;
   const provider = providers.get(providerId);
-  if (!Number.isInteger(providerId) || !provider || provider.blacklisted || !isProviderSubscribed(provider)) {
+  if (!Number.isInteger(providerId) || !provider || provider.blacklisted || !provider.posted || !isProviderSubscribed(provider)) {
     res.status(403).json({ error: 'Chat is unavailable for this provider.' });
     return;
   }
@@ -2141,7 +2384,7 @@ app.post('/api/chat/:providerId', requireAuth, (req, res) => {
   }
 
   const provider = providers.get(providerId);
-  if (!provider || provider.blacklisted || !isProviderSubscribed(provider)) {
+  if (!provider || provider.blacklisted || !provider.posted || !isProviderSubscribed(provider)) {
     res.status(403).json({ error: 'Chat is unavailable for this provider.' });
     return;
   }
@@ -2173,12 +2416,8 @@ app.post('/api/orders', requireAuth, (req, res) => {
     res.status(404).json({ error: 'Provider is unavailable' });
     return;
   }
-  if (!isProviderSubscribed(provider)) {
-    res.status(403).json({ error: 'Provider subscription expired' });
-    return;
-  }
-  if (getProviderPhotos(provider.id).length < 1) {
-    res.status(400).json({ error: 'Provider has not uploaded photos yet' });
+  if (!provider.posted || !isProviderSubscribed(provider)) {
+    res.status(403).json({ error: 'Provider is not posted or subscription expired' });
     return;
   }
 
@@ -2198,12 +2437,14 @@ app.post('/api/orders', requireAuth, (req, res) => {
   const etaMin = Math.max(1, Math.round(distM / 10));
   const distLabel = `${(distM / 1000).toFixed(1)} km`;
   const now = Date.now();
+  const sharedPhone = userRow.revealPhone && userRow.phone ? userRow.phone : null;
 
   orders.set(orderId, {
     id: orderId,
     clientUserId: session.userId,
     clientName: session.username,
     clientInitials: makeInitials(session.username),
+    clientPhone: sharedPhone,
     providerId: provider.id,
     serviceName: svc[0],
     price: modePrice,
@@ -2236,6 +2477,7 @@ app.post('/api/orders', requireAuth, (req, res) => {
     d: distLabel,
     p: modePrice,
     providerId: provider.id,
+    clientPhone: sharedPhone,
     status: 'pending',
   };
   broadcast('order:created', orderPayload);
@@ -2394,24 +2636,23 @@ app.post('/api/wallet/subscribe', requireAuth, (req, res) => {
   }
 
   const now = Date.now();
-  const baseTime =
-    myProvider.subscriptionExpiresAt && myProvider.subscriptionExpiresAt > now
-      ? myProvider.subscriptionExpiresAt
-      : now;
+  const wasSubscribed = isProviderSubscribed(myProvider);
+  const baseTime = wasSubscribed ? myProvider.subscriptionExpiresAt : now;
   const newExpiry = baseTime + THIRTY_DAYS_MS;
 
-  const photoCount = getProviderPhotos(myProvider.id).length;
   myProvider.walletBalance -= SUBSCRIPTION_COST;
   myProvider.subscriptionExpiresAt = newExpiry;
-  if (photoCount >= 1 && !myProvider.blacklisted && myProvider.locationOn && !myProvider.invisible) {
-    myProvider.isLive = true;
+  if (!wasSubscribed) {
+    // New or expired subscription requires final POST step to publish on map & list
+    myProvider.posted = false;
+    myProvider.isLive = false;
   }
 
   addNotification(
     session.userId,
     myProvider.id,
     'Subscription active',
-    `KES ${SUBSCRIPTION_COST} was debited from your private wallet. Your monthly subscription is active for 30 days.`
+    `KES ${SUBSCRIPTION_COST} was debited from your private wallet. Your monthly subscription is active for 30 days. Click POST to appear on the map & service provider list.`
   );
   recordBankingEntry({
     source: 'subscription',
@@ -2420,7 +2661,12 @@ app.post('/api/wallet/subscribe', requireAuth, (req, res) => {
     code: 'SUB-250',
   });
   broadcast('provider:updated', serializeProvider(myProvider));
-  res.json({ ok: true, subscriptionExpiresAt: newExpiry, balance: myProvider.walletBalance });
+  res.json({
+    ok: true,
+    subscriptionExpiresAt: newExpiry,
+    balance: myProvider.walletBalance,
+    posted: Boolean(myProvider.posted),
+  });
 });
 
 // Public User Coin Rewards (1 Coin = 1 KES)
@@ -2851,9 +3097,11 @@ app.post('/api/admin/providers/:id/blacklist', requireAdmin, (req, res) => {
   if (nextBlacklisted) {
     provider.isLive = false;
   } else {
-    const photosCount = getProviderPhotos(provider.id).length;
     provider.isLive =
-      photosCount >= 1 && isProviderSubscribed(provider) && Boolean(provider.locationOn) && !provider.invisible;
+      Boolean(provider.posted) &&
+      isProviderSubscribed(provider) &&
+      Boolean(provider.locationOn) &&
+      !provider.invisible;
   }
 
   if (provider.userId) {
@@ -2897,6 +3145,7 @@ app.post('/api/admin/providers/:id/expire', requireAdmin, (req, res) => {
   }
 
   provider.subscriptionExpiresAt = Date.now() - 1000;
+  provider.posted = false;
   provider.isLive = false;
 
   if (provider.userId) {

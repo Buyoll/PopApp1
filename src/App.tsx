@@ -54,6 +54,7 @@ interface Provider {
   outcallPrice: number | null;
   contactPref: string;
   live: boolean;
+  posted?: boolean;
   locationOn: boolean;
   balance: number;
   subscribed: boolean;
@@ -146,6 +147,7 @@ interface PendingRequest {
   d: string;
   p: number;
   providerId: number;
+  clientPhone?: string | null;
 }
 
 interface PendingDeposit {
@@ -240,6 +242,10 @@ interface UserSession {
   coinBalance?: number;
   locationOn: boolean;
   invisible?: boolean;
+  discreet?: boolean;
+  appearOnMap?: boolean;
+  revealPhone?: boolean;
+  phone?: string;
   lat?: number;
   lng?: number;
 }
@@ -279,6 +285,18 @@ function isSafeExternalHttpUrl(raw?: string): boolean {
   } catch {
     return false;
   }
+}
+
+function calcHaversineMeters(lat1: number, lng1: number, lat2: number, lng2: number): number {
+  const R = 6371000;
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLng = toRad(lng2 - lng1);
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) * Math.sin(dLng / 2);
+  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  return R * c;
 }
 
 const ROLE_LABELS: Record<Role, string> = {
@@ -335,6 +353,7 @@ export default function App() {
     earnings: number;
     jobs: number;
     balance: number;
+    posted?: boolean;
     live: boolean;
     subscribed: boolean;
     blacklisted?: boolean;
@@ -347,6 +366,7 @@ export default function App() {
     earnings: 0,
     jobs: 0,
     balance: 0,
+    posted: false,
     live: false,
     subscribed: false,
     blacklisted: false,
@@ -458,7 +478,8 @@ export default function App() {
   const [withdrawAmount, setWithdrawAmount] = useState('250');
   const [withdrawPhone, setWithdrawPhone] = useState('');
 
-  // Public coin reward & Live Cum Show overlay state
+  // Public coin reward, privacy phone draft & Live Cum Show overlay state
+  const [publicPhoneDraft, setPublicPhoneDraft] = useState('');
   const [rewardCoins, setRewardCoins] = useState('50');
   const [rewardMessage, setRewardMessage] = useState('');
   const [liveShowMinutes, setLiveShowMinutes] = useState(1);
@@ -560,6 +581,9 @@ export default function App() {
         setAlerts(data.alerts);
         if (data.user) {
           setUser(data.user);
+          if (typeof data.user.phone === 'string') {
+            setPublicPhoneDraft((prev) => prev || data.user!.phone || '');
+          }
           setFollowedIds(data.followedIds || []);
           setLikedIds(data.likedIds || []);
           setActivity(data.activity || []);
@@ -646,6 +670,36 @@ export default function App() {
 
     socket.on('event', (msg: { type: string; data: unknown }) => {
       try {
+        if (msg.type === 'provider:moved') {
+          const moved = msg.data as {
+            providerId: number;
+            lat: number;
+            lng: number;
+            live?: boolean;
+            posted?: boolean;
+          };
+          if (userRef.current?.role === 'public' && userRef.current?.locationOn) {
+            const uLat = userRef.current.lat ?? NAIROBI_CENTER.lat;
+            const uLng = userRef.current.lng ?? NAIROBI_CENTER.lng;
+            const distM = Math.round(calcHaversineMeters(uLat, uLng, moved.lat, moved.lng));
+            const existing = providersRef.current.find((p) => p.id === moved.providerId);
+            if (existing) {
+              if (distM <= 100 || !existing.userId) {
+                setProviders((prev) =>
+                  prev.map((p) =>
+                    p.id === moved.providerId
+                      ? { ...p, lat: moved.lat, lng: moved.lng, d: distM }
+                      : p
+                  )
+                );
+              } else {
+                refreshBootstrap();
+              }
+            } else if (distM <= 100) {
+              refreshBootstrap();
+            }
+          }
+        }
         if (
           msg.type === 'providers:changed' ||
           msg.type === 'provider:updated' ||
@@ -983,6 +1037,7 @@ export default function App() {
     setTab('home');
     setUsername('');
     setPassword('');
+    setPublicPhoneDraft('');
     toast('Logged out');
   };
 
@@ -1344,9 +1399,9 @@ export default function App() {
     const files = Array.from(e.target.files || []);
     e.target.value = '';
     if (!files.length) return;
-    const remainingSlots = 4 - setupPhotos.length;
+    const remainingSlots = 2 - setupPhotos.length;
     if (remainingSlots <= 0) {
-      toast('Maximum 4 photos allowed');
+      toast('Maximum 2 photos allowed');
       return;
     }
     const chosen = files.slice(0, remainingSlots);
@@ -1357,7 +1412,7 @@ export default function App() {
           caption: ps.trim() || 'Work sample',
         }))
       );
-      setSetupPhotos((prev) => [...prev, ...compressed].slice(0, 4));
+      setSetupPhotos((prev) => [...prev, ...compressed].slice(0, 2));
       toast(`Added ${compressed.length} photo(s)`);
     } catch (err) {
       toast(err instanceof Error ? err.message : 'Could not load photo');
@@ -1411,7 +1466,7 @@ export default function App() {
           bdsmBadge,
           liveShowEnabled: Boolean(liveShowEnabled && liveShowUrl.trim()),
           liveShowUrl: liveShowUrl.trim(),
-          photos: setupPhotos.slice(0, 4),
+          photos: setupPhotos.slice(0, 2),
         }),
       });
       if (res.token) {
@@ -1638,9 +1693,81 @@ export default function App() {
     try {
       await apiFetch('/api/wallet/subscribe', { method: 'POST' });
       await refreshBootstrap();
-      toast('Subscription active!');
+      toast('Subscription active! Now click POST to appear on the map & service provider list.');
     } catch (err) {
       toast(err instanceof Error ? err.message : 'Could not activate subscription');
+    }
+  };
+
+  const handlePostToMap = async () => {
+    const submitPost = async (lat?: number, lng?: number) => {
+      try {
+        await apiFetch('/api/providers/post', {
+          method: 'POST',
+          body: JSON.stringify({ lat, lng }),
+        });
+        if (typeof lat === 'number' && typeof lng === 'number') {
+          setLiveCoords({ lat, lng });
+          socketRef.current?.emit('loc', { lat, lng, role: 'provider', invisible: false });
+        }
+        await refreshBootstrap();
+        setTab('home');
+        setOverlay(null);
+        toast('Posted! You are now live on the map & service provider list.');
+      } catch (err) {
+        toast(err instanceof Error ? err.message : 'Could not post profile');
+      }
+    };
+
+    if (!('geolocation' in navigator)) {
+      await submitPost();
+      return;
+    }
+
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        submitPost(pos.coords.latitude, pos.coords.longitude);
+      },
+      () => {
+        submitPost();
+      },
+      { enableHighAccuracy: true, timeout: 3000 }
+    );
+  };
+
+  const handleSavePublicSettings = async (patch: {
+    appearOnMap?: boolean;
+    discreet?: boolean;
+    revealPhone?: boolean;
+    phone?: string;
+    locationOn?: boolean;
+  }) => {
+    if (!user) return;
+    try {
+      const res = await apiFetch<{
+        ok: boolean;
+        settings: {
+          locationOn: boolean;
+          discreet: boolean;
+          appearOnMap: boolean;
+          revealPhone: boolean;
+          phone: string;
+        };
+      }>('/api/public/settings', {
+        method: 'POST',
+        body: JSON.stringify(patch),
+      });
+      socketRef.current?.emit('invisible', { invisible: res.settings.discreet });
+      await refreshBootstrap();
+      if (patch.appearOnMap !== undefined || patch.discreet !== undefined) {
+        toast(res.settings.discreet ? 'Discreet mode on — hidden from map' : 'Appearing on map');
+      } else if (patch.revealPhone !== undefined) {
+        toast(res.settings.revealPhone ? 'Phone number visible to providers' : 'Phone number hidden');
+      } else {
+        toast('Privacy settings updated');
+      }
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Could not update settings');
     }
   };
 
@@ -2356,17 +2483,75 @@ export default function App() {
               </div>
               <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
                 <button
-                  className={`chip${user.invisible ? ' on' : ''}`}
-                  onClick={() => handleToggleInvisible(!user.invisible)}
-                  title="Hide your location from others"
+                  className={`chip${user.discreet || user.invisible ? ' on' : ''}`}
+                  onClick={() => handleSavePublicSettings({ appearOnMap: Boolean(user.discreet || user.invisible) })}
+                  title="Choose to appear on the map or stay discreet"
                 >
-                  {user.invisible ? '🕵️ Invisible On' : '🕵️ Invisible'}
+                  {user.discreet || user.invisible ? '🕵️ Discreet' : '👁 On Map'}
                 </button>
                 <button
                   className={`chip${user.locationOn ? ' on' : ''}`}
                   onClick={() => handleToggleLocation(!user.locationOn)}
                 >
                   {user.locationOn ? '📍 Location On' : '📍 Location Off'}
+                </button>
+              </div>
+            </div>
+
+            <div className="card" style={{ marginTop: '10px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <b>My map &amp; privacy settings</b>
+                <span className="mut">100 m pairing</span>
+              </div>
+              <div className="chips">
+                <button
+                  type="button"
+                  className={`chip${!user.discreet && !user.invisible ? ' on' : ''}`}
+                  onClick={() => handleSavePublicSettings({ appearOnMap: true })}
+                >
+                  Appear on map
+                </button>
+                <button
+                  type="button"
+                  className={`chip${user.discreet || user.invisible ? ' on' : ''}`}
+                  onClick={() => handleSavePublicSettings({ discreet: true })}
+                >
+                  Be discreet
+                </button>
+                <button
+                  type="button"
+                  className={`chip${user.revealPhone ? ' on' : ''}`}
+                  onClick={() =>
+                    handleSavePublicSettings({
+                      revealPhone: !user.revealPhone,
+                      phone: publicPhoneDraft,
+                    })
+                  }
+                >
+                  {user.revealPhone ? '📞 Phone revealed' : '🔒 Hide phone'}
+                </button>
+              </div>
+              <div style={{ display: 'flex', gap: '8px', marginTop: '8px', alignItems: 'center' }}>
+                <input
+                  className="pop-input"
+                  type="tel"
+                  style={{ marginTop: 0 }}
+                  placeholder="Your phone number (optional, e.g. +254 7...)"
+                  value={publicPhoneDraft}
+                  onChange={(e) => setPublicPhoneDraft(e.target.value)}
+                />
+                <button
+                  type="button"
+                  className="chip on"
+                  style={{ whiteSpace: 'nowrap' }}
+                  onClick={() =>
+                    handleSavePublicSettings({
+                      phone: publicPhoneDraft,
+                      revealPhone: Boolean(user.revealPhone),
+                    })
+                  }
+                >
+                  Save
                 </button>
               </div>
             </div>
@@ -2380,21 +2565,21 @@ export default function App() {
               </div>
             )}
 
-            {user.invisible && (
+            {(user.discreet || user.invisible) && (
               <div className="mut" style={{ marginTop: '6px', color: 'var(--ok)' }}>
-                Invisible mode is on — your location is not stored or shown to others.
+                Discreet mode is on — you are hidden from providers&apos; maps, while still seeing providers within 100 m.
               </div>
             )}
 
             {!user.locationOn ? (
               <div className="card" style={{ marginTop: '12px' }}>
-                <b>Turn on mobile location</b>
+                <b>Switch on phone location</b>
                 <p className="mut" style={{ margin: '6px 0 0' }}>
-                  Enable mobile location so nearby service providers can see you and you can see
-                  their services, prices, and photos.
+                  Turn on phone location so the system automatically pairs you with service providers
+                  within a 100 m radius on the map and list below.
                 </p>
                 <button className="btn" onClick={() => handleToggleLocation(true)}>
-                  Turn on mobile location
+                  Switch on phone location
                 </button>
               </div>
             ) : (
@@ -3051,14 +3236,14 @@ export default function App() {
             <div className="card" style={{ marginTop: '10px' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                 <div>
-                  <b>Upload photos ({setupPhotos.length}/4)</b>
-                  <div className="mut">Optional now · Up to 4 photos (min 1 needed to go Live)</div>
+                  <b>Upload photos ({setupPhotos.length}/2)</b>
+                  <div className="mut">Optional now · Min 1, max 2 photos</div>
                 </div>
                 <button
                   type="button"
                   className="chip on"
-                  disabled={setupPhotos.length >= 4}
-                  style={setupPhotos.length >= 4 ? { opacity: 0.45 } : undefined}
+                  disabled={setupPhotos.length >= 2}
+                  style={setupPhotos.length >= 2 ? { opacity: 0.45 } : undefined}
                   onClick={() => setupPhotoInputRef.current?.click()}
                 >
                   + Upload
@@ -3331,21 +3516,32 @@ export default function App() {
                 </button>
               </div>
 
-              {/* Photo Portfolio (min 1, max 4) */}
+              {providerDash.subscribed && !providerDash.posted && (
+                <div className="card" style={{ marginTop: '10px', border: '1px solid var(--ok)' }}>
+                  <b style={{ color: 'var(--ok)' }}>Final Step: POST to Map &amp; Provider List</b>
+                  <div className="mut" style={{ marginTop: '4px' }}>
+                    Your subscription is active! Click POST so public users within 100 m see you on
+                    the map, watch you move live, and order you.
+                  </div>
+                  <button className="btn sm" style={{ marginTop: '8px' }} onClick={handlePostToMap}>
+                    POST
+                  </button>
+                </div>
+              )}
+
+              {/* Photo Portfolio (min 1, max 2) */}
               <div className="card" style={{ marginTop: '10px' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <div>
-                    <b>Your photos ({myProviderProfile.photoCount}/4)</b>
+                    <b>Your photos ({myProviderProfile.photoCount}/2)</b>
                     <div className="mut">
-                      {myProviderProfile.photoCount < 1
-                        ? 'Upload at least 1 photo (up to 4) to appear on map'
-                        : `${myProviderProfile.photoCount}/4 uploaded (min 1, max 4)`}
+                      {myProviderProfile.photoCount}/2 uploaded (min 1, max 2 photos)
                     </div>
                   </div>
                   <button
                     className="chip on"
-                    disabled={myProviderProfile.photoCount >= 4}
-                    style={myProviderProfile.photoCount >= 4 ? { opacity: 0.45 } : undefined}
+                    disabled={myProviderProfile.photoCount >= 2}
+                    style={myProviderProfile.photoCount >= 2 ? { opacity: 0.45 } : undefined}
                     onClick={() => photoInputRef.current?.click()}
                   >
                     + Upload
@@ -3386,7 +3582,10 @@ export default function App() {
                         <div className="av">{c.initials}</div>
                         <div className="grow">
                           <b>{c.name}</b>
-                          <div className="mut">{c.distanceM} m away · Location on</div>
+                          <div className="mut">
+                            {c.distanceM} m away · Location on
+                            {c.revealPhone && c.phone ? ` · 📞 ${c.phone}` : ' · Phone hidden'}
+                          </div>
                         </div>
                         <button
                           className="chip"
@@ -3449,6 +3648,7 @@ export default function App() {
                       <b>{q.n}</b>
                       <div className="mut">
                         {q.s} · {q.d}
+                        {q.clientPhone ? ` · 📞 ${q.clientPhone}` : ''}
                       </div>
                     </div>
                     <b>KES {q.p}</b>
@@ -3541,6 +3741,35 @@ export default function App() {
             >
               Withdraw coins to cash (M-Pesa)
             </button>
+
+            {providerDash.subscribed && (
+              <div
+                className="card"
+                style={{
+                  marginTop: '12px',
+                  border: providerDash.posted ? '1px solid var(--ok)' : '1px solid var(--acc)',
+                }}
+              >
+                <b style={{ color: providerDash.posted ? 'var(--ok)' : 'var(--acc)' }}>
+                  {providerDash.posted
+                    ? 'Posted on Service Provider List & Map ✓'
+                    : 'Last Step: POST to Service Provider List & Map'}
+                </b>
+                <div className="mut" style={{ marginTop: '4px' }}>
+                  {providerDash.posted
+                    ? 'You are live on the map and service provider list. Public users within 100 m see you move and can order you.'
+                    : 'Subscription is paid! Click POST now to appear on the map and the service provider list below the map.'}
+                </div>
+                <button
+                  type="button"
+                  className="btn"
+                  style={{ marginTop: '10px' }}
+                  onClick={handlePostToMap}
+                >
+                  {providerDash.posted ? 'POST (Refresh Live Location)' : 'POST'}
+                </button>
+              </div>
+            )}
 
             {myCoinTransfers.length > 0 && (
               <>

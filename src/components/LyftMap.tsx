@@ -18,6 +18,9 @@ export interface MapProvider {
   lng: number;
   live: boolean;
   subscribed?: boolean;
+  posted?: boolean;
+  city?: string;
+  citiesEstates?: string[];
 }
 
 export interface MapCustomer {
@@ -27,6 +30,8 @@ export interface MapCustomer {
   distanceM: number;
   lat: number;
   lng: number;
+  revealPhone?: boolean;
+  phone?: string | null;
 }
 
 export interface MapRequest {
@@ -133,6 +138,9 @@ export function LyftMap({
   const userMarkerRef = useRef<maplibregl.Marker | null>(null);
   const userElRef = useRef<HTMLDivElement | null>(null);
   const nearbyMarkersRef = useRef<Map<string, maplibregl.Marker>>(new Map());
+  const providerMarkersRef = useRef<Map<number, { marker: maplibregl.Marker; el: HTMLButtonElement }>>(
+    new Map()
+  );
   const staticMarkersRef = useRef<maplibregl.Marker[]>([]);
   const liveMarkerObjRef = useRef<maplibregl.Marker | null>(null);
   const lastAutoCenteredRef = useRef<{ lat: number; lng: number }>({
@@ -215,6 +223,8 @@ export function LyftMap({
       userMarkerRef.current = null;
       nearbyMarkersRef.current.forEach((m) => m.remove());
       nearbyMarkersRef.current.clear();
+      providerMarkersRef.current.forEach(({ marker }) => marker.remove());
+      providerMarkersRef.current.clear();
       staticMarkersRef.current.forEach((m) => m.remove());
       staticMarkersRef.current = [];
       liveMarkerObjRef.current?.remove();
@@ -319,7 +329,7 @@ export function LyftMap({
     }
   }, [routeCoords, routeVisible]);
 
-  // Interactive provider/customer profile markers for PopApp screens
+  // Interactive provider/customer profile markers for PopApp screens (smooth position updates)
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
@@ -327,46 +337,79 @@ export function LyftMap({
     staticMarkersRef.current.forEach((m) => m.remove());
     staticMarkersRef.current = [];
 
+    const provMap = providerMarkersRef.current;
+    const activeProvIds = new Set<number>();
+
     if (activeRole === 'public' && tab === 'home' && locationOn) {
+      const qLower = query.trim().toLowerCase();
       providers.forEach((p, i) => {
         const match =
-          !query.trim() ||
-          p.n.toLowerCase().includes(query.trim().toLowerCase()) ||
-          p.t.toLowerCase().includes(query.trim().toLowerCase());
+          !qLower ||
+          p.n.toLowerCase().includes(qLower) ||
+          p.t.toLowerCase().includes(qLower) ||
+          (p.city || '').toLowerCase().includes(qLower) ||
+          (p.citiesEstates || []).some((ce) => ce.toLowerCase().includes(qLower));
         const visible = browseMap
           ? match
           : i === selectedIndex && !(stage === 'arrive' && mode === 'outcall');
         if (!visible) return;
 
+        activeProvIds.add(p.id);
         const sel = i === selectedIndex && browseMap;
         const pinEta = Math.max(1, Math.round(p.d / 10));
 
-        const el = document.createElement('button');
-        el.type = 'button';
-        el.className = `ml-pin${sel ? ' sel' : ''}`;
-        el.onclick = () => onPickProvider(i);
+        const existing = provMap.get(p.id);
+        if (existing) {
+          existing.el.className = `ml-pin${sel ? ' sel' : ''}`;
+          existing.el.onclick = () => onPickProvider(i);
+          existing.el.replaceChildren();
+          if (sel) {
+            const etaTag = document.createElement('span');
+            etaTag.className = 'ml-eta';
+            etaTag.textContent = `${pinEta} min`;
+            existing.el.appendChild(etaTag);
+          }
+          const txt = document.createElement('span');
+          txt.textContent = p.i;
+          existing.el.appendChild(txt);
+          const dot = document.createElement('span');
+          dot.className = `ml-dot${p.live && p.subscribed !== false ? ' live' : ''}`;
+          existing.el.appendChild(dot);
+          existing.marker.setLngLat([p.lng, p.lat]);
+        } else {
+          const el = document.createElement('button');
+          el.type = 'button';
+          el.className = `ml-pin${sel ? ' sel' : ''}`;
+          el.onclick = () => onPickProvider(i);
 
-        if (sel) {
-          const etaTag = document.createElement('span');
-          etaTag.className = 'ml-eta';
-          etaTag.textContent = `${pinEta} min`;
-          el.appendChild(etaTag);
-        }
+          if (sel) {
+            const etaTag = document.createElement('span');
+            etaTag.className = 'ml-eta';
+            etaTag.textContent = `${pinEta} min`;
+            el.appendChild(etaTag);
+          }
 
-        const txt = document.createElement('span');
-        txt.textContent = p.i;
-        el.appendChild(txt);
+          const txt = document.createElement('span');
+          txt.textContent = p.i;
+          el.appendChild(txt);
 
-        const dot = document.createElement('span');
-        dot.className = `ml-dot${p.live && p.subscribed !== false ? ' live' : ''}`;
-        el.appendChild(dot);
+          const dot = document.createElement('span');
+          dot.className = `ml-dot${p.live && p.subscribed !== false ? ' live' : ''}`;
+          el.appendChild(dot);
 
-        staticMarkersRef.current.push(
-          new maplibregl.Marker({ element: el, anchor: 'center' })
+          const marker = new maplibregl.Marker({ element: el, anchor: 'center' })
             .setLngLat([p.lng, p.lat])
-            .addTo(map)
-        );
+            .addTo(map);
+          provMap.set(p.id, { marker, el });
+        }
       });
+    }
+
+    for (const [id, entry] of provMap.entries()) {
+      if (!activeProvIds.has(id)) {
+        entry.marker.remove();
+        provMap.delete(id);
+      }
     }
 
     if (activeRole === 'provider' && tab === 'home' && locationOn && providerSubscribed) {
