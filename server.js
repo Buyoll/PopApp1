@@ -144,11 +144,13 @@ const serviceOffers = [];
 const deposits = [];
 const withdrawals = [];
 const coinTransfers = [];
+const liveShowAccess = new Map(); // `${userId}:${providerId}` -> { expiresAt, url }
 const bankingEntries = [];
 const bankingArchives = [];
 const notifications = [];
 
 let adminPasscodeHash = null;
+let adminWalletCoins = 0;
 let activeFiscalYear = new Date().getFullYear();
 let nextProviderId = 1;
 let nextPhotoId = 1;
@@ -159,6 +161,44 @@ let nextTransferId = 1;
 let nextBankingId = 1;
 let nextNotifId = 1;
 let nextMsgId = 1;
+
+function normalizeExternalShowUrl(raw) {
+  if (typeof raw !== 'string') return '';
+  let trimmed = raw.trim();
+  if (!trimmed) return '';
+  if (!/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)) {
+    trimmed = `https://${trimmed}`;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return '';
+    }
+    return parsed.toString();
+  } catch {
+    return '';
+  }
+}
+
+function parseCitiesEstates(rawCity, rawList) {
+  let list = [];
+  if (Array.isArray(rawList)) {
+    list = rawList.map((item) => String(item || '').trim()).filter(Boolean);
+  } else if (typeof rawCity === 'string') {
+    list = rawCity
+      .split(/[,;\n]+/)
+      .map((item) => item.trim())
+      .filter(Boolean);
+  }
+  const deduped = Array.from(new Set(list)).slice(0, 12);
+  if (deduped.length === 0) {
+    return { city: 'Nairobi', citiesEstates: ['Nairobi'] };
+  }
+  return {
+    city: deduped.join(', '),
+    citiesEstates: deduped,
+  };
+}
 
 function seedInitialData() {
   const now = Date.now();
@@ -290,6 +330,11 @@ function seedInitialData() {
       sexualOrientation: p.orientation,
       county: p.county,
       city: p.city,
+      citiesEstates: [p.city],
+      vipBadge: false,
+      bdsmBadge: false,
+      liveShowEnabled: false,
+      liveShowUrl: '',
       followersCount: p.followers,
       likesCount: p.likes,
       phone: p.phone,
@@ -443,12 +488,19 @@ function getProviderPhotos(providerId) {
   return out;
 }
 
-function serializeProvider(row, includePrivatePhone = false, distanceOverride) {
+function serializeProvider(row, includePrivatePhone = false, distanceOverride, viewerUserId = null) {
   const photos = getProviderPhotos(row.id);
   const subscribed = isProviderSubscribed(row);
   const daysLeft = subscribed
     ? Math.max(1, Math.ceil((row.subscriptionExpiresAt - Date.now()) / (24 * 60 * 60 * 1000)))
     : 0;
+  const safeShowUrl = row.liveShowEnabled ? normalizeExternalShowUrl(row.liveShowUrl) : '';
+  const hasLiveShow = Boolean(row.liveShowEnabled && safeShowUrl);
+  const accessKey = viewerUserId ? `${viewerUserId}:${row.id}` : null;
+  const access = accessKey ? liveShowAccess.get(accessKey) : undefined;
+  const now = Date.now();
+  const unlockedActive = Boolean(access && access.expiresAt > now);
+  const canSeeShowUrl = includePrivatePhone || (hasLiveShow && unlockedActive);
 
   return {
     id: row.id,
@@ -466,6 +518,19 @@ function serializeProvider(row, includePrivatePhone = false, distanceOverride) {
     sexualOrientation: row.sexualOrientation,
     county: row.county,
     city: row.city,
+    citiesEstates: Array.isArray(row.citiesEstates) && row.citiesEstates.length > 0
+      ? row.citiesEstates
+      : row.city
+        ? String(row.city).split(/[,;\n]+/).map((s) => s.trim()).filter(Boolean)
+        : [],
+    vipBadge: Boolean(row.vipBadge),
+    bdsmBadge: Boolean(row.bdsmBadge),
+    liveShowEnabled: Boolean(row.liveShowEnabled),
+    hasLiveShow,
+    liveShowPrice: 50,
+    liveShowUnlocked: unlockedActive,
+    liveShowExpiresAt: unlockedActive ? access.expiresAt : null,
+    liveShowUrl: canSeeShowUrl ? safeShowUrl : undefined,
     f: row.followersCount,
     l: row.likesCount,
     ph: subscribed || includePrivatePhone ? row.phone : '',
@@ -525,7 +590,9 @@ function closeFiscalYear(yearToClose) {
   const cashEntries = bankingEntries.filter(
     (e) =>
       e.fiscalYear === yearToClose &&
-      (e.source === 'provider_deposit' || e.source === 'public_coin_deposit')
+      (e.source === 'provider_deposit' ||
+        e.source === 'public_coin_deposit' ||
+        e.source === 'live_show_commission')
   );
   const subEntries = bankingEntries.filter(
     (e) => e.fiscalYear === yearToClose && e.source === 'subscription'
@@ -537,7 +604,10 @@ function closeFiscalYear(yearToClose) {
   const publicCoinDepositsTotal = cashEntries
     .filter((e) => e.source === 'public_coin_deposit')
     .reduce((sum, e) => sum + e.amount, 0);
-  const totalRevenue = providerDepositsTotal + publicCoinDepositsTotal;
+  const liveShowRevenueTotal = cashEntries
+    .filter((e) => e.source === 'live_show_commission')
+    .reduce((sum, e) => sum + e.amount, 0);
+  const totalRevenue = providerDepositsTotal + publicCoinDepositsTotal + liveShowRevenueTotal;
   const subscriptionsTotal = subEntries.reduce((sum, e) => sum + e.amount, 0);
 
   const monthlyMap = new Array(12).fill(0);
@@ -555,6 +625,7 @@ function closeFiscalYear(yearToClose) {
     totalRevenue,
     providerDepositsTotal,
     publicCoinDepositsTotal,
+    liveShowRevenueTotal,
     subscriptionsTotal,
     entryCount: cashEntries.length,
     monthlyBreakdown,
@@ -595,7 +666,9 @@ function computeBankingSummary() {
   const activeCashEntries = bankingEntries.filter(
     (e) =>
       e.fiscalYear === activeFiscalYear &&
-      (e.source === 'provider_deposit' || e.source === 'public_coin_deposit')
+      (e.source === 'provider_deposit' ||
+        e.source === 'public_coin_deposit' ||
+        e.source === 'live_show_commission')
   );
   const activeSubEntries = bankingEntries.filter(
     (e) => e.fiscalYear === activeFiscalYear && e.source === 'subscription'
@@ -606,6 +679,7 @@ function computeBankingSummary() {
   let yearTotal = 0;
   let providerDepositsTotal = 0;
   let publicCoinDepositsTotal = 0;
+  let liveShowRevenueTotal = 0;
   const monthlyMap = new Array(12).fill(0);
 
   for (const e of activeCashEntries) {
@@ -613,6 +687,7 @@ function computeBankingSummary() {
     yearTotal += e.amount;
     if (e.source === 'provider_deposit') providerDepositsTotal += e.amount;
     if (e.source === 'public_coin_deposit') publicCoinDepositsTotal += e.amount;
+    if (e.source === 'live_show_commission') liveShowRevenueTotal += e.amount;
 
     const mIdx = d.getMonth();
     monthlyMap[mIdx] += e.amount;
@@ -634,12 +709,14 @@ function computeBankingSummary() {
 
   return {
     activeYear: activeFiscalYear,
+    adminWalletCoins,
     todayTotal,
     monthTotal,
     yearTotal,
     allTimeTotal: yearTotal + archivedTotal,
     providerDepositsTotal,
     publicCoinDepositsTotal,
+    liveShowRevenueTotal,
     subscriptionsTotal,
     monthlyBreakdown,
     recentEntries: bankingEntries
@@ -1240,7 +1317,7 @@ app.get('/api/bootstrap', (req, res) => {
     const dMeters = userLocationOn
       ? Math.round(haversineMeters(userLat, userLng, row.lat, row.lng))
       : row.distanceM;
-    return serializeProvider(row, false, dMeters);
+    return serializeProvider(row, false, dMeters, session.userId);
   });
 
   const followedIds = [];
@@ -1450,8 +1527,11 @@ app.post('/api/providers/:id/flag', requireAuth, (req, res) => {
   res.json({ ok: true });
 });
 
-app.post('/api/providers/profile', requireAuth, (req, res) => {
-  const session = req.session;
+app.post('/api/providers/profile', (req, res) => {
+  let session = getOptionalSession(req);
+  let issuedToken = null;
+  let userRow = session ? users.get(session.userId) : undefined;
+
   const {
     name,
     about,
@@ -1459,54 +1539,107 @@ app.post('/api/providers/profile', requireAuth, (req, res) => {
     sexualOrientation,
     county,
     city,
+    citiesEstates: rawCitiesEstates,
     servicesText,
     serviceMode,
     incallPrice,
     outcallPrice,
     phone,
     contactPref,
+    vipBadge,
+    bdsmBadge,
+    liveShowEnabled,
+    liveShowUrl,
     photos: uploadedPhotos,
   } = req.body || {};
 
-  const cleanName = typeof name === 'string' ? name.trim() : '';
-  const cleanAbout = typeof about === 'string' ? about.trim().slice(0, 280) : '';
-  const cleanGender = typeof gender === 'string' ? gender.trim() : '';
-  const cleanOrientation = typeof sexualOrientation === 'string' ? sexualOrientation.trim() : '';
-  const cleanCounty = typeof county === 'string' ? county.trim() : '';
-  const cleanCity = typeof city === 'string' ? city.trim() : '';
+  const cleanName =
+    typeof name === 'string' && name.trim()
+      ? name.trim().slice(0, 80)
+      : userRow?.username || 'Service Provider';
+
+  // No authentication required to Save profile & go to Wallet: auto-provision provider session if needed
+  if (!session || !userRow) {
+    const userId = `provider-${crypto.randomUUID()}`;
+    userRow = {
+      id: userId,
+      username: cleanName,
+      passwordHash: '',
+      role: 'provider',
+      isGuest: true,
+      coinBalance: 0,
+      locationOn: false,
+      invisible: false,
+      lat: NAIROBI_CENTER.lat,
+      lng: NAIROBI_CENTER.lng,
+      createdAt: Date.now(),
+    };
+    users.set(userId, userRow);
+    session = {
+      userId,
+      username: cleanName,
+      role: 'provider',
+      isGuest: true,
+      adminUnlocked: false,
+    };
+    issuedToken = signToken(session);
+  } else if (userRow.role !== 'provider') {
+    userRow.role = 'provider';
+    session = {
+      userId: userRow.id,
+      username: userRow.username,
+      role: 'provider',
+      isGuest: Boolean(userRow.isGuest),
+      adminUnlocked: Boolean(session.adminUnlocked),
+    };
+    issuedToken = signToken(session);
+  }
+
+  const cleanAbout = typeof about === 'string' ? about.trim().slice(0, 500) : '';
+  const cleanGender = typeof gender === 'string' && gender.trim() ? gender.trim() : 'Prefer not to say';
+  const cleanOrientation =
+    typeof sexualOrientation === 'string' && sexualOrientation.trim()
+      ? sexualOrientation.trim()
+      : 'Prefer not to say';
+  const cleanCounty = typeof county === 'string' && county.trim() ? county.trim() : 'Nairobi';
+  const { city: cleanCity, citiesEstates } = parseCitiesEstates(city, rawCitiesEstates);
+
   const rawSvcs =
     typeof servicesText === 'string'
       ? servicesText.split(',').map((s) => s.trim()).filter(Boolean)
       : [];
-  const cleanTrade = rawSvcs[0] || '';
-
-  if (!cleanName || !cleanAbout || !cleanGender || !cleanOrientation || !cleanCounty || !cleanCity || !cleanTrade) {
-    res.status(400).json({
-      error: 'Fill in name, about, gender, orientation, county, city/town, and service offered',
-    });
-    return;
-  }
+  const cleanTrade = rawSvcs[0] || 'Services';
 
   const cleanMode = serviceMode === 'Incall' ? 'Incall' : serviceMode === 'Both' ? 'Both' : 'Outcall';
+  const rawIncall = Math.round(Number(incallPrice) || 0);
+  const rawOutcall = Math.round(Number(outcallPrice) || 0);
   const parsedIncall =
-    cleanMode === 'Incall' || cleanMode === 'Both' ? Math.round(Number(incallPrice) || 0) : null;
+    cleanMode === 'Incall' || cleanMode === 'Both'
+      ? rawIncall >= 50
+        ? rawIncall
+        : 500
+      : null;
   const parsedOutcall =
-    cleanMode === 'Outcall' || cleanMode === 'Both' ? Math.round(Number(outcallPrice) || 0) : null;
-
-  if ((cleanMode === 'Incall' || cleanMode === 'Both') && (!parsedIncall || parsedIncall < 50)) {
-    res.status(400).json({ error: 'Enter a valid Incall price (KES 50+)' });
-    return;
-  }
-  if ((cleanMode === 'Outcall' || cleanMode === 'Both') && (!parsedOutcall || parsedOutcall < 50)) {
-    res.status(400).json({ error: 'Enter a valid Outcall price (KES 50+)' });
-    return;
-  }
+    cleanMode === 'Outcall' || cleanMode === 'Both'
+      ? rawOutcall >= 50
+        ? rawOutcall
+        : 500
+      : null;
 
   const basePrice = parsedOutcall || parsedIncall || 500;
-  const svcList = rawSvcs.slice(0, 5).map((s, idx) => [s, basePrice + idx * 100]);
+  const svcList =
+    rawSvcs.length > 0
+      ? rawSvcs.slice(0, 5).map((s, idx) => [s, basePrice + idx * 100])
+      : [['Standard service', basePrice]];
+
+  const cleanShowUrl = normalizeExternalShowUrl(liveShowUrl);
+  const cleanShowEnabled = Boolean(liveShowEnabled && cleanShowUrl);
+  if (liveShowEnabled && typeof liveShowUrl === 'string' && liveShowUrl.trim() && !cleanShowUrl) {
+    res.status(400).json({ error: 'Enter a valid http:// or https:// external live show link' });
+    return;
+  }
 
   const existing = findProviderByUserId(session.userId);
-  const userRow = users.get(session.userId);
   const locOn = Boolean(userRow?.locationOn);
   const inv = Boolean(userRow?.invisible);
   const initials = makeInitials(cleanName);
@@ -1516,10 +1649,6 @@ app.post('/api/providers/profile', requireAuth, (req, res) => {
 
   let savedRow;
   if (existing) {
-    if (!isProviderSubscribed(existing)) {
-      res.status(403).json({ error: 'Subscription expired. Top up and subscribe in Wallet first.' });
-      return;
-    }
     Object.assign(existing, {
       name: cleanName,
       initials,
@@ -1530,6 +1659,11 @@ app.post('/api/providers/profile', requireAuth, (req, res) => {
       sexualOrientation: cleanOrientation,
       county: cleanCounty,
       city: cleanCity,
+      citiesEstates,
+      vipBadge: Boolean(vipBadge),
+      bdsmBadge: Boolean(bdsmBadge),
+      liveShowEnabled: cleanShowEnabled,
+      liveShowUrl: cleanShowUrl,
       sv: svcList,
       location: cleanLocation,
       serviceMode: cleanMode,
@@ -1564,6 +1698,11 @@ app.post('/api/providers/profile', requireAuth, (req, res) => {
       sexualOrientation: cleanOrientation,
       county: cleanCounty,
       city: cleanCity,
+      citiesEstates,
+      vipBadge: Boolean(vipBadge),
+      bdsmBadge: Boolean(bdsmBadge),
+      liveShowEnabled: cleanShowEnabled,
+      liveShowUrl: cleanShowUrl,
       followersCount: 0,
       likesCount: 0,
       phone: cleanPhone,
@@ -1586,12 +1725,7 @@ app.post('/api/providers/profile', requireAuth, (req, res) => {
       createdAt: Date.now(),
     };
 
-    const rawPhotos = Array.isArray(uploadedPhotos) ? uploadedPhotos : [];
-    if (rawPhotos.length < 1 || rawPhotos.length > 4) {
-      res.status(400).json({ error: 'Upload between 1 and 4 photos before continuing to Wallet' });
-      return;
-    }
-
+    const rawPhotos = Array.isArray(uploadedPhotos) ? uploadedPhotos.slice(0, 4) : [];
     const parsedPhotos = [];
     for (const item of rawPhotos) {
       const rawUrl = typeof item?.dataUrl === 'string' ? item.dataUrl.trim() : typeof item === 'string' ? item.trim() : '';
@@ -1634,8 +1768,73 @@ app.post('/api/providers/profile', requireAuth, (req, res) => {
   }
 
   const serialized = serializeProvider(savedRow, true);
-  broadcast('providers:changed', serialized);
-  res.json({ profile: serialized });
+  broadcast('providers:changed', serializeProvider(savedRow, false));
+  res.json({
+    profile: serialized,
+    ...(issuedToken
+      ? {
+          token: issuedToken,
+          user: {
+            id: userRow.id,
+            name: userRow.username,
+            role: 'provider',
+            isGuest: Boolean(userRow.isGuest),
+            adminUnlocked: Boolean(session.adminUnlocked),
+            coinBalance: Number(userRow.coinBalance || 0),
+            locationOn: Boolean(userRow.locationOn),
+            invisible: Boolean(userRow.invisible),
+            lat: userRow.lat ?? NAIROBI_CENTER.lat,
+            lng: userRow.lng ?? NAIROBI_CENTER.lng,
+          },
+        }
+      : {}),
+  });
+});
+
+app.post('/api/providers/badges', requireAuth, (req, res) => {
+  const myProvider = findProviderByUserId(req.session.userId);
+  if (!myProvider) {
+    res.status(404).json({ error: 'Provider profile not found' });
+    return;
+  }
+
+  const { vipBadge, bdsmBadge, liveShowEnabled, liveShowUrl, city, citiesEstates: rawList } = req.body || {};
+  if (typeof vipBadge === 'boolean') {
+    myProvider.vipBadge = vipBadge;
+  }
+  if (typeof bdsmBadge === 'boolean') {
+    myProvider.bdsmBadge = bdsmBadge;
+  }
+  if (typeof liveShowUrl === 'string') {
+    const trimmed = liveShowUrl.trim();
+    if (!trimmed) {
+      myProvider.liveShowUrl = '';
+      myProvider.liveShowEnabled = false;
+    } else {
+      const normalized = normalizeExternalShowUrl(trimmed);
+      if (!normalized) {
+        res.status(400).json({ error: 'Enter a valid http:// or https:// external live show link' });
+        return;
+      }
+      myProvider.liveShowUrl = normalized;
+    }
+  }
+  if (typeof liveShowEnabled === 'boolean') {
+    if (liveShowEnabled && !normalizeExternalShowUrl(myProvider.liveShowUrl)) {
+      res.status(400).json({ error: 'Paste an external live show link before enabling Live Cum Show' });
+      return;
+    }
+    myProvider.liveShowEnabled = liveShowEnabled;
+  }
+  if (typeof city === 'string' || Array.isArray(rawList)) {
+    const parsed = parseCitiesEstates(city, rawList);
+    myProvider.city = parsed.city;
+    myProvider.citiesEstates = parsed.citiesEstates;
+    myProvider.location = `${parsed.city}, ${myProvider.county}`;
+  }
+
+  broadcast('provider:updated', serializeProvider(myProvider, false));
+  res.json({ profile: serializeProvider(myProvider, true) });
 });
 
 app.post('/api/providers/photos', requireAuth, (req, res) => {
@@ -2301,6 +2500,120 @@ app.post('/api/rewards', requireAuth, (req, res) => {
     coinBalance: sender.coinBalance,
     coinsSent: parsedCoins,
     transfer,
+  });
+});
+
+// Live Cum Show Pay-Per-Minute (50 Coins/min: Provider +50 then -20 = 30 net, Admin Wallet +20)
+app.post('/api/live-shows/:providerId/pay', requireAuth, (req, res) => {
+  const session = req.session;
+  const parsedProviderId = Number(req.params.providerId);
+  const rawMinutes = req.body?.minutes === undefined ? 1 : Number(req.body.minutes);
+  const parsedMinutes = Math.floor(rawMinutes);
+
+  if (!Number.isInteger(parsedProviderId) || !Number.isInteger(parsedMinutes) || parsedMinutes < 1 || parsedMinutes > 60) {
+    res.status(400).json({ error: 'Choose valid minutes (1 - 60)' });
+    return;
+  }
+
+  const sender = users.get(session.userId);
+  if (!sender) {
+    res.status(401).json({ error: 'User account not found' });
+    return;
+  }
+
+  const targetProvider = providers.get(parsedProviderId);
+  if (!targetProvider) {
+    res.status(404).json({ error: 'Service provider not found' });
+    return;
+  }
+  if (targetProvider.blacklisted) {
+    res.status(403).json({ error: 'This service provider is currently blocked by admin' });
+    return;
+  }
+  if (!isProviderSubscribed(targetProvider)) {
+    res.status(403).json({ error: 'Provider subscription expired' });
+    return;
+  }
+  if (targetProvider.userId && targetProvider.userId === sender.id) {
+    res.status(400).json({ error: 'You cannot pay for your own live show' });
+    return;
+  }
+
+  const showUrl = targetProvider.liveShowEnabled ? normalizeExternalShowUrl(targetProvider.liveShowUrl) : '';
+  if (!showUrl) {
+    res.status(404).json({ error: 'This provider does not have an active Live Cum Show link' });
+    return;
+  }
+
+  const grossCoins = 50 * parsedMinutes;
+  const adminCoins = 20 * parsedMinutes;
+  const providerNetCoins = grossCoins - adminCoins; // 30 * parsedMinutes
+
+  const currentCoins = Number(sender.coinBalance || 0);
+  if (currentCoins < grossCoins) {
+    res.status(400).json({
+      error: `Insufficient coins. Watching costs 50 Coins/min (${grossCoins} Coins needed; you have ${currentCoins} Coins).`,
+    });
+    return;
+  }
+
+  // Exact accounting:
+  // 1) Debit public user's private wallet (50 Coins/min)
+  sender.coinBalance = currentCoins - grossCoins;
+  // 2) Credit service provider's private wallet (+50 Coins/min), then immediately debit 20 Coins/min -> +30 net
+  targetProvider.walletBalance += grossCoins;
+  targetProvider.walletBalance -= adminCoins;
+  // 3) Credit Admin wallet (+20 Coins/min) & record Banking ledger revenue from provider
+  adminWalletCoins += adminCoins;
+
+  recordBankingEntry({
+    source: 'live_show_commission',
+    amount: adminCoins,
+    label: `Private show revenue from ${targetProvider.name}`,
+    code: `SHOW-${adminCoins}`,
+  });
+
+  const now = Date.now();
+  const accessKey = `${sender.id}:${targetProvider.id}`;
+  const existingAccess = liveShowAccess.get(accessKey);
+  const baseExpiry = existingAccess && existingAccess.expiresAt > now ? existingAccess.expiresAt : now;
+  const expiresAt = baseExpiry + parsedMinutes * 60 * 1000;
+  liveShowAccess.set(accessKey, { expiresAt, url: showUrl });
+
+  coinTransfers.unshift({
+    id: nextTransferId++,
+    fromUserId: sender.id,
+    fromName: sender.username,
+    toProviderId: targetProvider.id,
+    toProviderName: targetProvider.name,
+    coins: providerNetCoins,
+    kesValue: providerNetCoins,
+    message: `Live show (${parsedMinutes} min · 50 paid, 20 admin, 30 net)`,
+    createdAt: now,
+  });
+
+  if (targetProvider.userId) {
+    addNotification(
+      targetProvider.userId,
+      targetProvider.id,
+      'Live show paid!',
+      `${sender.username} paid ${grossCoins} Coins (${parsedMinutes} min). ${adminCoins} Coins were debited to Admin wallet; ${providerNetCoins} Coins credited to your private wallet.`
+    );
+  }
+
+  broadcast('wallet:updated', { userId: sender.id, providerId: targetProvider.id });
+  broadcast('provider:updated', serializeProvider(targetProvider));
+  broadcast('banking:updated', { adminWalletCoins, amount: adminCoins, fromProvider: targetProvider.name }, { adminOnly: true });
+
+  res.status(201).json({
+    ok: true,
+    coinBalance: sender.coinBalance,
+    liveShowUrl: showUrl,
+    expiresAt,
+    minutesAdded: parsedMinutes,
+    grossCoins,
+    adminFee: adminCoins,
+    providerNet: providerNetCoins,
   });
 });
 

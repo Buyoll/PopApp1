@@ -11,7 +11,7 @@ import {
 type Role = 'public' | 'provider' | 'admin';
 type PublicStage = 'home' | 'profile' | 'order' | 'search' | 'arrive' | 'serve' | 'done';
 type Tab = 'home' | 'act' | 'al' | 'wal' | 'notif';
-type Overlay = null | 'chat' | 'contact' | 'cust_chat' | 'cust_offer' | 'reward';
+type Overlay = null | 'chat' | 'contact' | 'cust_chat' | 'cust_offer' | 'reward' | 'live_show';
 
 interface PhotoItem {
   id: number;
@@ -35,6 +35,15 @@ interface Provider {
   sexualOrientation: string;
   county: string;
   city: string;
+  citiesEstates?: string[];
+  vipBadge?: boolean;
+  bdsmBadge?: boolean;
+  liveShowEnabled?: boolean;
+  hasLiveShow?: boolean;
+  liveShowPrice?: number;
+  liveShowUnlocked?: boolean;
+  liveShowExpiresAt?: number | null;
+  liveShowUrl?: string;
   f: number;
   l: number;
   ph: string;
@@ -170,7 +179,7 @@ interface AdminPublicUserItem {
 interface BankingEntryItem {
   id: number;
   fiscalYear: number;
-  source: 'provider_deposit' | 'public_coin_deposit' | 'subscription';
+  source: 'provider_deposit' | 'public_coin_deposit' | 'subscription' | 'live_show_commission';
   amount: number;
   label: string;
   code: string;
@@ -189,6 +198,7 @@ interface BankingArchiveItem {
   totalRevenue: number;
   providerDepositsTotal: number;
   publicCoinDepositsTotal: number;
+  liveShowRevenueTotal?: number;
   subscriptionsTotal: number;
   entryCount: number;
   monthlyBreakdown: { month: string; total: number }[];
@@ -197,12 +207,14 @@ interface BankingArchiveItem {
 
 interface BankingSummary {
   activeYear: number;
+  adminWalletCoins?: number;
   todayTotal: number;
   monthTotal: number;
   yearTotal: number;
   allTimeTotal: number;
   providerDepositsTotal: number;
   publicCoinDepositsTotal: number;
+  liveShowRevenueTotal?: number;
   subscriptionsTotal: number;
   monthlyBreakdown: BankingMonthlyItem[];
   recentEntries: BankingEntryItem[];
@@ -248,6 +260,26 @@ const KENYA_COUNTIES = [
 
 const GENDER_OPTIONS = ['Woman', 'Man', 'Non-binary', 'Prefer not to say'];
 const ORIENTATION_OPTIONS = ['Straight', 'Gay', 'Lesbian', 'Bisexual', 'Queer', 'Prefer not to say'];
+
+const ESTATE_SUGGESTIONS = [
+  'Nairobi CBD',
+  'Westlands',
+  'Kilimani',
+  'Kileleshwa',
+  'Kasarani',
+  'South B',
+  'Nyali',
+];
+
+function isSafeExternalHttpUrl(raw?: string): boolean {
+  if (!raw || typeof raw !== 'string') return false;
+  try {
+    const parsed = new URL(raw);
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
 
 const ROLE_LABELS: Record<Role, string> = {
   public: 'Public',
@@ -403,7 +435,18 @@ export default function App() {
   const [outcallPrice, setOutcallPrice] = useState('');
   const [ph, setPh] = useState('');
   const [pc, setPc] = useState<'Clients call me' | 'Clients WhatsApp me'>('Clients call me');
+  const [vipBadge, setVipBadge] = useState(false);
+  const [bdsmBadge, setBdsmBadge] = useState(false);
+  const [liveShowEnabled, setLiveShowEnabled] = useState(false);
+  const [liveShowUrl, setLiveShowUrl] = useState('');
   const [setupPhotos, setSetupPhotos] = useState<{ dataUrl: string; caption: string }[]>([]);
+
+  // Provider live badge & estate quick-editor state
+  const [editVipBadge, setEditVipBadge] = useState(false);
+  const [editBdsmBadge, setEditBdsmBadge] = useState(false);
+  const [editLiveShowEnabled, setEditLiveShowEnabled] = useState(false);
+  const [editLiveShowUrl, setEditLiveShowUrl] = useState('');
+  const [editCitiesText, setEditCitiesText] = useState('');
 
   // Deposit popup modal state (shared by Provider & Public Coin Wallet)
   const [depositModalOpen, setDepositModalOpen] = useState(false);
@@ -415,9 +458,11 @@ export default function App() {
   const [withdrawAmount, setWithdrawAmount] = useState('250');
   const [withdrawPhone, setWithdrawPhone] = useState('');
 
-  // Public coin reward overlay state
+  // Public coin reward & Live Cum Show overlay state
   const [rewardCoins, setRewardCoins] = useState('50');
   const [rewardMessage, setRewardMessage] = useState('');
+  const [liveShowMinutes, setLiveShowMinutes] = useState(1);
+  const [showClockNow, setShowClockNow] = useState(() => Date.now());
 
   const [toastMsg, setToastMsg] = useState('');
   const [toastOn, setToastOn] = useState(false);
@@ -525,6 +570,15 @@ export default function App() {
           setMyWithdrawals(data.myWithdrawals || []);
           setMyCoinTransfers(data.myCoinTransfers || []);
           setMyProviderProfile(data.myProviderProfile ?? null);
+          if (data.myProviderProfile) {
+            setEditVipBadge(Boolean(data.myProviderProfile.vipBadge));
+            setEditBdsmBadge(Boolean(data.myProviderProfile.bdsmBadge));
+            setEditLiveShowEnabled(Boolean(data.myProviderProfile.liveShowEnabled));
+            setEditLiveShowUrl(data.myProviderProfile.liveShowUrl || '');
+            setEditCitiesText(
+              data.myProviderProfile.citiesEstates?.join(', ') || data.myProviderProfile.city || ''
+            );
+          }
           if (data.providerDashboard) {
             setProviderDash(data.providerDashboard);
           }
@@ -714,10 +768,22 @@ export default function App() {
     }
   }, [providerExpired, tab]);
 
+  useEffect(() => {
+    if (overlay !== 'live_show') return;
+    setShowClockNow(Date.now());
+    const id = window.setInterval(() => setShowClockNow(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [overlay]);
+
   const filteredProviders = useMemo(() => {
     const q = query.trim().toLowerCase();
     return providers.filter(
-      (p) => !q || p.n.toLowerCase().includes(q) || p.t.toLowerCase().includes(q)
+      (p) =>
+        !q ||
+        p.n.toLowerCase().includes(q) ||
+        p.t.toLowerCase().includes(q) ||
+        p.city.toLowerCase().includes(q) ||
+        (p.citiesEstates || []).some((ce) => ce.toLowerCase().includes(q))
     );
   }, [providers, query]);
 
@@ -1302,61 +1368,105 @@ export default function App() {
     setSetupPhotos((prev) => prev.filter((_, i) => i !== idx));
   };
 
-  const handleSaveProfile = async () => {
-    if (!pn.trim()) {
-      toast('Enter your name');
-      return;
-    }
-    if (!about.trim()) {
-      toast('Write a short About description (max 280 chars)');
-      return;
-    }
-    if (!city.trim()) {
-      toast('Enter your City/Town');
-      return;
-    }
-    if (!ps.trim()) {
-      toast('Enter the service offered');
-      return;
-    }
-    if ((pm === 'Incall' || pm === 'Both') && (!incallPrice.trim() || Number(incallPrice) < 50)) {
-      toast('Enter your custom Incall price (KES 50+)');
-      return;
-    }
-    if ((pm === 'Outcall' || pm === 'Both') && (!outcallPrice.trim() || Number(outcallPrice) < 50)) {
-      toast('Enter your custom Outcall price (KES 50+)');
-      return;
-    }
-    if (setupPhotos.length < 1 || setupPhotos.length > 4) {
-      toast('Upload between 1 and 4 photos before continuing to Wallet');
-      return;
-    }
+  const toggleEstateInString = (current: string, estate: string): string => {
+    const list = current
+      .split(/[,;\n]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const exists = list.some((item) => item.toLowerCase() === estate.toLowerCase());
+    const next = exists
+      ? list.filter((item) => item.toLowerCase() !== estate.toLowerCase())
+      : [...list, estate];
+    return next.join(', ');
+  };
 
+  const handleSaveProfile = async () => {
     try {
-      await apiFetch('/api/providers/profile', {
+      const parsedCities = city
+        .split(/[,;\n]+/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+
+      const res = await apiFetch<{
+        profile: Provider;
+        token?: string;
+        user?: UserSession;
+      }>('/api/providers/profile', {
         method: 'POST',
         body: JSON.stringify({
           name: pn.trim(),
-          about: about.trim().slice(0, 280),
+          about: about.trim().slice(0, 500),
           gender,
           sexualOrientation,
           county,
           city: city.trim(),
+          citiesEstates: parsedCities,
           servicesText: ps.trim(),
           serviceMode: pm,
-          incallPrice: pm === 'Incall' || pm === 'Both' ? Number(incallPrice) : null,
-          outcallPrice: pm === 'Outcall' || pm === 'Both' ? Number(outcallPrice) : null,
+          incallPrice: pm === 'Incall' || pm === 'Both' ? Number(incallPrice) || null : null,
+          outcallPrice: pm === 'Outcall' || pm === 'Both' ? Number(outcallPrice) || null : null,
           phone: ph,
           contactPref: pc,
-          photos: setupPhotos,
+          vipBadge,
+          bdsmBadge,
+          liveShowEnabled: Boolean(liveShowEnabled && liveShowUrl.trim()),
+          liveShowUrl: liveShowUrl.trim(),
+          photos: setupPhotos.slice(0, 4),
         }),
       });
+      if (res.token) {
+        tokenRef.current = res.token;
+        setToken(res.token);
+      }
+      if (res.user) {
+        setUser(res.user);
+      }
       setSetupPhotos([]);
-      await refreshBootstrap();
+      await refreshBootstrap(res.token || undefined);
       setTab('wal');
-      toast('Profile & photos saved. Deposit & subscribe in Wallet.');
+      toast('Profile saved. Proceeded to Wallet.');
     } catch (err) {
       toast(err instanceof Error ? err.message : 'Could not save profile');
+    }
+  };
+
+  const handleSaveProviderBadges = async () => {
+    try {
+      await apiFetch('/api/providers/badges', {
+        method: 'POST',
+        body: JSON.stringify({
+          vipBadge: editVipBadge,
+          bdsmBadge: editBdsmBadge,
+          liveShowEnabled: editLiveShowEnabled,
+          liveShowUrl: editLiveShowUrl.trim(),
+          city: editCitiesText.trim(),
+        }),
+      });
+      await refreshBootstrap();
+      toast('Badges, live link & locations updated');
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Could not update badges');
+    }
+  };
+
+  const handlePayLiveShow = async (minutesToBuy: number) => {
+    if (!currentProvider) return;
+    const cost = 50 * minutesToBuy;
+    const myCoins = user?.coinBalance ?? 0;
+    if (myCoins < cost) {
+      toast(`Insufficient coins. ${cost} Coins needed.`);
+      return;
+    }
+    try {
+      await apiFetch(`/api/live-shows/${currentProvider.id}/pay`, {
+        method: 'POST',
+        body: JSON.stringify({ minutes: minutesToBuy }),
+      });
+      setShowClockNow(Date.now());
+      await refreshBootstrap();
+      toast(`Paid ${cost} Coins · Live show link unlocked!`);
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Could not unlock live show');
     }
   };
 
@@ -2116,6 +2226,127 @@ export default function App() {
           </>
         )}
 
+        {user && activeRole === 'public' && tab === 'home' && overlay === 'live_show' && currentProvider && (
+          <>
+            <div className="row" style={{ border: 0, padding: 0 }}>
+              <button className="chip" onClick={() => setOverlay(null)}>
+                ‹
+              </button>
+              <div className="av">{currentProvider.i}</div>
+              <div className="grow">
+                <b>{currentProvider.n} · Live Cum Show</b>
+                <div className="mut">50 Coins / min · Private external video link</div>
+              </div>
+            </div>
+
+            <div className="card" style={{ marginTop: '10px' }}>
+              <div className="mut">Your private coin wallet</div>
+              <div className="big" style={{ fontSize: '24px' }}>
+                🪙 {user.coinBalance ?? 0} Coins
+              </div>
+            </div>
+
+            {currentProvider.liveShowUnlocked &&
+            currentProvider.liveShowExpiresAt &&
+            currentProvider.liveShowExpiresAt > showClockNow &&
+            isSafeExternalHttpUrl(currentProvider.liveShowUrl) ? (
+              <>
+                <div className="card" style={{ marginTop: '10px', border: '1px solid var(--ok)' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <b style={{ color: 'var(--ok)' }}>Live Show Link Unlocked</b>
+                    <span className="mut">
+                      {(() => {
+                        const sec = Math.max(
+                          0,
+                          Math.ceil((currentProvider.liveShowExpiresAt - showClockNow) / 1000)
+                        );
+                        const mm = Math.floor(sec / 60);
+                        const ss = String(sec % 60).padStart(2, '0');
+                        return `${mm}:${ss} left`;
+                      })()}
+                    </span>
+                  </div>
+                  <div
+                    className="mut"
+                    style={{ marginTop: '6px', wordBreak: 'break-all', color: 'var(--ink)' }}
+                  >
+                    {currentProvider.liveShowUrl}
+                  </div>
+                </div>
+                <a
+                  className="btn"
+                  href={currentProvider.liveShowUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    textDecoration: 'none',
+                  }}
+                >
+                  Watch Live Show / Video ↗
+                </a>
+                <button
+                  className="btn ghost sm"
+                  style={{ marginTop: '8px' }}
+                  onClick={() => handlePayLiveShow(1)}
+                >
+                  Pay 50 Coins (+1 min)
+                </button>
+              </>
+            ) : (
+              <>
+                <div className="mut" style={{ marginTop: '10px' }}>
+                  Rate: <b>50 Coins per minute</b> (deducted from your private wallet). Choose minutes
+                  to unlock the external video link:
+                </div>
+                <div className="chips">
+                  {[1, 2, 5].map((mins) => (
+                    <button
+                      key={mins}
+                      type="button"
+                      className={`chip${liveShowMinutes === mins ? ' on' : ''}`}
+                      onClick={() => setLiveShowMinutes(mins)}
+                    >
+                      {mins} min · {mins * 50} Coins
+                    </button>
+                  ))}
+                </div>
+                {(user.coinBalance ?? 0) < liveShowMinutes * 50 ? (
+                  <div className="card" style={{ marginTop: '10px', border: '1px solid var(--warn)' }}>
+                    <b style={{ color: 'var(--warn)' }}>
+                      Need {liveShowMinutes * 50} Coins in your wallet
+                    </b>
+                    <div className="mut" style={{ marginTop: '4px' }}>
+                      You currently have {user.coinBalance ?? 0} Coins. Deposit via M-Pesa in your
+                      Wallet first.
+                    </div>
+                    <button
+                      className="btn sm"
+                      style={{ marginTop: '10px' }}
+                      onClick={() => {
+                        setOverlay(null);
+                        setStage('home');
+                        setTab('wal');
+                      }}
+                    >
+                      Go to Wallet &amp; Deposit
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    className="btn"
+                    onClick={() => handlePayLiveShow(liveShowMinutes)}
+                  >
+                    Pay {liveShowMinutes * 50} Coins &amp; Show Link
+                  </button>
+                )}
+              </>
+            )}
+          </>
+        )}
+
         {user && activeRole === 'public' && tab === 'home' && !overlay && stage === 'home' && (
           <>
             <div className="row" style={{ border: 0, padding: 0 }}>
@@ -2186,6 +2417,15 @@ export default function App() {
                             <div className="mut">
                               {p.t} · {p.d} m away · {p.photoCount} photos
                             </div>
+                            {(p.vipBadge || p.bdsmBadge || (p.hasLiveShow && p.subscribed)) && (
+                              <div className="corner-badges" style={{ justifyContent: 'flex-start', marginTop: '4px' }}>
+                                {p.vipBadge && <span className="badge-tag badge-vip">VIP</span>}
+                                {p.bdsmBadge && <span className="badge-tag badge-bdsm">BDSM</span>}
+                                {p.hasLiveShow && p.subscribed && (
+                                  <span className="badge-tag badge-live-show">● LIVE CUM SHOW</span>
+                                )}
+                              </div>
+                            )}
                           </div>
                           <div style={{ textAlign: 'right' }}>
                             <div className="price">KES {p.sv[0]?.[1] ?? 500}</div>
@@ -2215,9 +2455,31 @@ export default function App() {
           stage === 'profile' &&
           currentProvider && (
             <>
-              <button className="chip" onClick={() => setStage('home')}>
-                ‹ Back
-              </button>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '8px' }}>
+                <button className="chip" onClick={() => setStage('home')}>
+                  ‹ Back
+                </button>
+                {(currentProvider.vipBadge ||
+                  currentProvider.bdsmBadge ||
+                  (currentProvider.hasLiveShow && currentProvider.subscribed)) && (
+                  <div className="corner-badges">
+                    {currentProvider.vipBadge && <span className="badge-tag badge-vip">VIP</span>}
+                    {currentProvider.bdsmBadge && <span className="badge-tag badge-bdsm">BDSM</span>}
+                    {currentProvider.hasLiveShow && currentProvider.subscribed && (
+                      <button
+                        type="button"
+                        className="badge-tag badge-live-show"
+                        onClick={() => {
+                          setLiveShowMinutes(1);
+                          setOverlay('live_show');
+                        }}
+                      >
+                        ● LIVE CUM SHOW
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
               <div style={{ textAlign: 'center' }}>
                 <div className="av big">{currentProvider.i}</div>
                 <h1>{currentProvider.n}</h1>
@@ -2233,13 +2495,17 @@ export default function App() {
                   {[
                     currentProvider.gender,
                     currentProvider.sexualOrientation,
-                    currentProvider.city && currentProvider.county
-                      ? `${currentProvider.city}, ${currentProvider.county}`
-                      : currentProvider.location,
+                    currentProvider.county,
                     currentProvider.serviceMode,
                   ]
                     .filter(Boolean)
                     .join(' · ')}
+                </div>
+                <div className="mut" style={{ marginTop: '3px' }}>
+                  Cities/Estates:{' '}
+                  {currentProvider.citiesEstates?.length
+                    ? currentProvider.citiesEstates.join(', ')
+                    : currentProvider.city || currentProvider.location}
                 </div>
                 <p style={{ margin: '8px auto', maxWidth: '300px', lineHeight: 1.5 }}>
                   {currentProvider.about || currentProvider.bio}
@@ -2586,11 +2852,11 @@ export default function App() {
             </>
           )}
 
-        {user && activeRole === 'provider' && !myProviderProfile && (
+        {(activeRole === 'provider' && !myProviderProfile) && (
           <>
             <h1>Set up your profile</h1>
             <div className="mut">
-              Upload 1 to 4 photos (min 1, max 4) before continuing to Wallet.
+              Fill what you want and click Save profile &amp; go to Wallet directly (no blocking).
             </div>
             <input
               id="pn"
@@ -2602,13 +2868,13 @@ export default function App() {
             <textarea
               id="about"
               className="pop-textarea"
-              maxLength={280}
-              placeholder="About (short description, 280 characters max)"
+              maxLength={500}
+              placeholder="About me (500 characters max)"
               value={about}
-              onChange={(e) => setAbout(e.target.value.slice(0, 280))}
+              onChange={(e) => setAbout(e.target.value.slice(0, 500))}
             />
             <div className="mut" style={{ textAlign: 'right', fontSize: '11px', marginTop: '2px' }}>
-              {about.length}/280
+              {about.length}/500
             </div>
             <div className="grid" style={{ marginTop: '0' }}>
               <select
@@ -2651,13 +2917,35 @@ export default function App() {
                 </option>
               ))}
             </select>
+            <div className="mut" style={{ marginTop: '10px' }}>
+              Cities/Estates where you can find me (add multiple separated by commas or tap below)
+            </div>
             <input
               id="city"
               className="pop-input"
-              placeholder="City / Town (e.g. Nairobi, Westlands, Nyali)"
+              style={{ marginTop: '6px' }}
+              placeholder="Cities/Estates where you can find me (e.g. Westlands, Kilimani, Kasarani)"
               value={city}
               onChange={(e) => setCity(e.target.value)}
             />
+            <div className="chips">
+              {ESTATE_SUGGESTIONS.map((est) => {
+                const selected = city
+                  .split(/[,;\n]+/)
+                  .map((s) => s.trim().toLowerCase())
+                  .includes(est.toLowerCase());
+                return (
+                  <button
+                    key={est}
+                    type="button"
+                    className={`chip${selected ? ' on' : ''}`}
+                    onClick={() => setCity((prev) => toggleEstateInString(prev, est))}
+                  >
+                    {selected ? `✓ ${est}` : `+ ${est}`}
+                  </button>
+                );
+              })}
+            </div>
             <input
               id="ps"
               className="pop-input"
@@ -2721,10 +3009,50 @@ export default function App() {
             </div>
 
             <div className="card" style={{ marginTop: '10px' }}>
+              <b>Optional badges &amp; Live Cum Show</b>
+              <div className="mut">
+                VIP and BDSM appear in the upper-right corner of your profile if selected.
+              </div>
+              <div className="chips">
+                <button
+                  type="button"
+                  className={`chip${vipBadge ? ' on' : ''}`}
+                  onClick={() => setVipBadge((v) => !v)}
+                >
+                  {vipBadge ? '✓ VIP badge' : '+ VIP badge'}
+                </button>
+                <button
+                  type="button"
+                  className={`chip${bdsmBadge ? ' on' : ''}`}
+                  onClick={() => setBdsmBadge((v) => !v)}
+                >
+                  {bdsmBadge ? '✓ BDSM badge' : '+ BDSM badge'}
+                </button>
+                <button
+                  type="button"
+                  className={`chip${liveShowEnabled ? ' on' : ''}`}
+                  onClick={() => setLiveShowEnabled((v) => !v)}
+                >
+                  {liveShowEnabled ? '✓ Live Cum Show (50 Coins/min)' : '+ Live Cum Show'}
+                </button>
+              </div>
+              {liveShowEnabled && (
+                <input
+                  id="live-show-url"
+                  className="pop-input"
+                  type="url"
+                  placeholder="Paste external live show / video link (https://...)"
+                  value={liveShowUrl}
+                  onChange={(e) => setLiveShowUrl(e.target.value)}
+                />
+              )}
+            </div>
+
+            <div className="card" style={{ marginTop: '10px' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                 <div>
                   <b>Upload photos ({setupPhotos.length}/4)</b>
-                  <div className="mut">Min 1 photo required · Up to 4 optional</div>
+                  <div className="mut">Optional now · Up to 4 photos (min 1 needed to go Live)</div>
                 </div>
                 <button
                   type="button"
@@ -2877,6 +3205,17 @@ export default function App() {
                   </div>
                 </div>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', alignItems: 'flex-end' }}>
+                  {(myProviderProfile.vipBadge ||
+                    myProviderProfile.bdsmBadge ||
+                    myProviderProfile.hasLiveShow) && (
+                    <div className="corner-badges">
+                      {myProviderProfile.vipBadge && <span className="badge-tag badge-vip">VIP</span>}
+                      {myProviderProfile.bdsmBadge && <span className="badge-tag badge-bdsm">BDSM</span>}
+                      {myProviderProfile.hasLiveShow && (
+                        <span className="badge-tag badge-live-show">● LIVE CUM SHOW</span>
+                      )}
+                    </div>
+                  )}
                   <button
                     className={`chip${providerDash.live ? ' on' : ''}`}
                     onClick={handleToggleLive}
@@ -2936,6 +3275,61 @@ export default function App() {
                   </div>
                 </div>
               )}
+
+              {/* Badges, Live Cum Show Link & Operating Cities/Estates */}
+              <div className="card" style={{ marginTop: '10px' }}>
+                <b>Badges, Live Cum Show &amp; Cities/Estates</b>
+                <div className="mut" style={{ marginTop: '2px' }}>
+                  Optional badges appear on your profile upper-right corner. Live Cum Show earns 30
+                  Coins/min (20 Coins Admin fee).
+                </div>
+                <div className="chips">
+                  <button
+                    type="button"
+                    className={`chip${editVipBadge ? ' on' : ''}`}
+                    onClick={() => setEditVipBadge((v) => !v)}
+                  >
+                    {editVipBadge ? '✓ VIP' : '+ VIP'}
+                  </button>
+                  <button
+                    type="button"
+                    className={`chip${editBdsmBadge ? ' on' : ''}`}
+                    onClick={() => setEditBdsmBadge((v) => !v)}
+                  >
+                    {editBdsmBadge ? '✓ BDSM' : '+ BDSM'}
+                  </button>
+                  <button
+                    type="button"
+                    className={`chip${editLiveShowEnabled ? ' on' : ''}`}
+                    onClick={() => setEditLiveShowEnabled((v) => !v)}
+                  >
+                    {editLiveShowEnabled ? '✓ Live Cum Show' : '+ Live Cum Show'}
+                  </button>
+                </div>
+                {editLiveShowEnabled && (
+                  <input
+                    className="pop-input"
+                    type="url"
+                    placeholder="External live show / video link (https://...)"
+                    value={editLiveShowUrl}
+                    onChange={(e) => setEditLiveShowUrl(e.target.value)}
+                  />
+                )}
+                <input
+                  className="pop-input"
+                  placeholder="Cities/Estates where you can find me (comma separated)"
+                  value={editCitiesText}
+                  onChange={(e) => setEditCitiesText(e.target.value)}
+                />
+                <button
+                  type="button"
+                  className="btn ghost sm"
+                  style={{ marginTop: '8px' }}
+                  onClick={handleSaveProviderBadges}
+                >
+                  Save badges &amp; estates
+                </button>
+              </div>
 
               {/* Photo Portfolio (min 1, max 4) */}
               <div className="card" style={{ marginTop: '10px' }}>
@@ -3519,6 +3913,14 @@ export default function App() {
             {adminSubTab === 'banking' && (
               <>
                 <div className="card" style={{ marginTop: '10px' }}>
+                  <div className="mut">Admin private wallet (Private show revenues · 20 Coins/min)</div>
+                  <div className="big" style={{ color: 'var(--ok)' }}>
+                    🪙 {(adminBanking.adminWalletCoins ?? 0).toLocaleString()} Coins (KES{' '}
+                    {(adminBanking.adminWalletCoins ?? 0).toLocaleString()})
+                  </div>
+                </div>
+
+                <div className="card" style={{ marginTop: '10px' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px' }}>
                     <div>
                       <div className="mut">Active fiscal year · {adminBanking.activeYear}</div>
@@ -3567,6 +3969,10 @@ export default function App() {
                   <div className="row" style={{ padding: '6px 0' }}>
                     <span className="grow">Public coin deposits</span>
                     <b>KES {adminBanking.publicCoinDepositsTotal.toLocaleString()}</b>
+                  </div>
+                  <div className="row" style={{ padding: '6px 0' }}>
+                    <span className="grow">Private show revenues (20 Coins/min)</span>
+                    <b>KES {(adminBanking.liveShowRevenueTotal ?? 0).toLocaleString()}</b>
                   </div>
                   <div className="row" style={{ padding: '6px 0' }}>
                     <span className="grow mut">Subscriptions earned (wallet debits)</span>
@@ -3638,11 +4044,12 @@ export default function App() {
                       </div>
                       <div className="mut" style={{ marginTop: '4px' }}>
                         Providers: KES {arch.providerDepositsTotal.toLocaleString()} · Public: KES{' '}
-                        {arch.publicCoinDepositsTotal.toLocaleString()} · Subs: KES{' '}
+                        {arch.publicCoinDepositsTotal.toLocaleString()} · Shows: KES{' '}
+                        {(arch.liveShowRevenueTotal ?? 0).toLocaleString()} · Subs: KES{' '}
                         {arch.subscriptionsTotal.toLocaleString()}
                       </div>
                       <div className="mut" style={{ marginTop: '2px' }}>
-                        {arch.entryCount} deposits · Closed {new Date(arch.closedAt).toLocaleDateString()}
+                        {arch.entryCount} entries · Closed {new Date(arch.closedAt).toLocaleDateString()}
                       </div>
                     </div>
                   ))
