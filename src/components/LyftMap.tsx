@@ -77,6 +77,7 @@ interface LyftMapProps {
   query: string;
   providerRequests: MapRequest[];
   onPickProvider: (index: number) => void;
+  onPickSelfPublic?: () => void;
   liveMarker: LiveMarker | null;
   routeCoords: [number, number][];
   routeVisible: boolean;
@@ -126,6 +127,7 @@ export function LyftMap({
   query,
   providerRequests,
   onPickProvider,
+  onPickSelfPublic,
   liveMarker,
   routeCoords,
   routeVisible,
@@ -246,7 +248,15 @@ export function LyftMap({
     }
     userElRef.current.className = `ml-user-pin${locationOn ? ' on' : ''}${invisible ? ' inv' : ''}${
       stage === 'search' ? ' searching' : ''
-    }`;
+    }${activeRole === 'public' ? ' role-public' : activeRole === 'provider' ? ' role-provider' : ''}`;
+    userElRef.current.title =
+      activeRole === 'public'
+        ? 'Public user pin (tap to view details)'
+        : activeRole === 'provider'
+          ? 'Service provider pin'
+          : '';
+    userElRef.current.onclick =
+      activeRole === 'public' && onPickSelfPublic ? () => onPickSelfPublic() : null;
 
     if (!userMarkerRef.current) {
       userMarkerRef.current = new maplibregl.Marker({ element: userElRef.current, anchor: 'center' })
@@ -272,7 +282,7 @@ export function LyftMap({
       }
     };
     if (styleReadyRef.current) updateFence();
-  }, [userLat, userLng, locationOn, invisible, stage]);
+  }, [userLat, userLng, locationOn, invisible, stage, activeRole, onPickSelfPublic]);
 
   // Nearby live Socket.io markers (red) — move smoothly & remove when out of range or disconnected
   useEffect(() => {
@@ -292,13 +302,21 @@ export function LyftMap({
     if (!locationOn) return;
 
     for (const u of nearbyUsers) {
+      const isPub = u.role === 'public' || u.role === 'rider';
+      const nextClass = `ml-nearby-pin${isPub ? ' public-pin' : ''}`;
       const existing = currentMap.get(u.id);
       if (existing) {
+        existing.getElement().className = nextClass;
         existing.setLngLat([u.lng, u.lat]);
       } else {
         const el = document.createElement('div');
-        el.className = 'ml-nearby-pin';
-        el.title = u.distanceM !== undefined ? `${u.distanceM} m away` : 'Nearby user';
+        el.className = nextClass;
+        el.title =
+          u.distanceM !== undefined
+            ? `${isPub ? 'Public user' : 'Service provider'} · ${u.distanceM} m away`
+            : isPub
+              ? 'Public user'
+              : 'Service provider';
         const marker = new maplibregl.Marker({ element: el, anchor: 'center' })
           .setLngLat([u.lng, u.lat])
           .addTo(map);

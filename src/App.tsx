@@ -480,6 +480,9 @@ export default function App() {
 
   // Public coin reward, privacy phone draft & Live Cum Show overlay state
   const [publicPhoneDraft, setPublicPhoneDraft] = useState('');
+  const [publicSettingsOpen, setPublicSettingsOpen] = useState(true);
+  const [pinModalProviderId, setPinModalProviderId] = useState<number | null>(null);
+  const [pinModalCustomer, setPinModalCustomer] = useState<MapCustomer | null>(null);
   const [rewardCoins, setRewardCoins] = useState('50');
   const [rewardMessage, setRewardMessage] = useState('');
   const [liveShowMinutes, setLiveShowMinutes] = useState(1);
@@ -810,6 +813,10 @@ export default function App() {
 
   const activeRole: Role = user ? user.role : 'public';
   const currentProvider = providers[selectedIndex] || providers[0];
+  const pinModalProvider = useMemo(
+    () => (pinModalProviderId !== null ? providers.find((p) => p.id === pinModalProviderId) || null : null),
+    [providers, pinModalProviderId]
+  );
 
   // When a service provider's subscription is expired, force tab to Wallet or Notifications
   const providerExpired =
@@ -872,6 +879,8 @@ export default function App() {
     if (searchTimerRef.current) window.clearTimeout(searchTimerRef.current);
     setStage('home');
     setOverlay(null);
+    setPinModalProviderId(null);
+    setPinModalCustomer(null);
     setMsgs([]);
     setRouteVisible(false);
     setRouteCoords([]);
@@ -1013,6 +1022,9 @@ export default function App() {
       setUser(data.user);
       setPn(data.user.name);
       setTab('home');
+      setPublicSettingsOpen(true);
+      setPinModalProviderId(null);
+      setPinModalCustomer(null);
       setPassword('');
       await refreshBootstrap(data.token);
     } catch (err) {
@@ -1033,6 +1045,7 @@ export default function App() {
     setUser(null);
     setMyProviderProfile(null);
     setSelectedCustomer(null);
+    setPublicSettingsOpen(true);
     setAdminStatus({ configured: false, unlocked: false });
     setTab('home');
     setUsername('');
@@ -1771,6 +1784,78 @@ export default function App() {
     }
   };
 
+  const handleSaveAndShowProviders = async () => {
+    if (!user) return;
+    const getQuickCoords = (): Promise<{ lat?: number; lng?: number }> =>
+      new Promise((resolve) => {
+        if (!('geolocation' in navigator)) {
+          resolve({});
+          return;
+        }
+        let settled = false;
+        const done = (coords: { lat?: number; lng?: number }) => {
+          if (settled) return;
+          settled = true;
+          resolve(coords);
+        };
+        const timer = window.setTimeout(() => done({}), 1800);
+        navigator.geolocation.getCurrentPosition(
+          (pos) => {
+            window.clearTimeout(timer);
+            setGeoError(null);
+            done({ lat: pos.coords.latitude, lng: pos.coords.longitude });
+          },
+          () => {
+            window.clearTimeout(timer);
+            done({});
+          },
+          { enableHighAccuracy: true, timeout: 1700 }
+        );
+      });
+
+    try {
+      const quickCoords = !user.locationOn ? await getQuickCoords() : {};
+      const res = await apiFetch<{
+        ok: boolean;
+        settings: {
+          locationOn: boolean;
+          discreet: boolean;
+          appearOnMap: boolean;
+          revealPhone: boolean;
+          phone: string;
+        };
+      }>('/api/public/settings', {
+        method: 'POST',
+        body: JSON.stringify({
+          phone: publicPhoneDraft,
+          revealPhone: Boolean(user.revealPhone),
+          appearOnMap: !(user.discreet || user.invisible),
+          discreet: Boolean(user.discreet || user.invisible),
+          locationOn: true,
+          ...(typeof quickCoords.lat === 'number' && typeof quickCoords.lng === 'number'
+            ? { lat: quickCoords.lat, lng: quickCoords.lng }
+            : {}),
+        }),
+      });
+      if (typeof quickCoords.lat === 'number' && typeof quickCoords.lng === 'number') {
+        setLiveCoords({ lat: quickCoords.lat, lng: quickCoords.lng });
+        socketRef.current?.emit('loc', { lat: quickCoords.lat, lng: quickCoords.lng });
+      }
+      socketRef.current?.emit('invisible', { invisible: res.settings.discreet });
+      await refreshBootstrap();
+      setPublicSettingsOpen(false);
+      setTab('home');
+      setStage('home');
+      setOverlay(null);
+      window.setTimeout(() => {
+        sheetRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+      }, 40);
+      toast('Saved! Showing service providers below.');
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Could not save settings');
+    }
+  };
+
   const handleMarkNotificationsRead = async () => {
     try {
       await apiFetch('/api/notifications/read', { method: 'POST' });
@@ -1869,12 +1954,42 @@ export default function App() {
           selectedCustomerId={selectedCustomer?.id ?? null}
           onPickCustomer={(c) => {
             setSelectedCustomer(c);
+            setPinModalCustomer(c);
+            setPinModalProviderId(null);
             setOverlay(null);
           }}
           selectedIndex={selectedIndex}
           query={query}
           providerRequests={providerDash.requests}
-          onPickProvider={handlePickProvider}
+          onPickProvider={(idx) => {
+            const picked = providers[idx];
+            if (picked) {
+              setSelectedIndex(idx);
+              setPinModalProviderId(picked.id);
+              setPinModalCustomer(null);
+            }
+          }}
+          onPickSelfPublic={() => {
+            if (!user || activeRole !== 'public') return;
+            const initials =
+              user.name
+                .split(/\s+/)
+                .filter(Boolean)
+                .slice(0, 2)
+                .map((w) => w[0]?.toUpperCase() || '')
+                .join('') || 'PU';
+            setPinModalCustomer({
+              id: user.id,
+              name: user.name,
+              initials,
+              distanceM: 0,
+              lat: userLat,
+              lng: userLng,
+              revealPhone: Boolean(user.revealPhone),
+              phone: user.revealPhone && (user.phone || publicPhoneDraft) ? user.phone || publicPhoneDraft : null,
+            });
+            setPinModalProviderId(null);
+          }}
           liveMarker={liveMarker}
           routeCoords={routeCoords}
           routeVisible={routeVisible}
@@ -2483,6 +2598,13 @@ export default function App() {
               </div>
               <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
                 <button
+                  className={`chip${publicSettingsOpen ? ' on' : ''}`}
+                  onClick={() => setPublicSettingsOpen((v) => !v)}
+                  title="Show or hide map & privacy settings"
+                >
+                  ⚙️ Settings
+                </button>
+                <button
                   className={`chip${user.discreet || user.invisible ? ' on' : ''}`}
                   onClick={() => handleSavePublicSettings({ appearOnMap: Boolean(user.discreet || user.invisible) })}
                   title="Choose to appear on the map or stay discreet"
@@ -2498,63 +2620,60 @@ export default function App() {
               </div>
             </div>
 
-            <div className="card" style={{ marginTop: '10px' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <b>My map &amp; privacy settings</b>
-                <span className="mut">100 m pairing</span>
+            {publicSettingsOpen && (
+              <div className="card" style={{ marginTop: '10px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <b>My map &amp; privacy settings</b>
+                  <span className="mut">100 m pairing</span>
+                </div>
+                <div className="chips">
+                  <button
+                    type="button"
+                    className={`chip${!user.discreet && !user.invisible ? ' on' : ''}`}
+                    onClick={() => handleSavePublicSettings({ appearOnMap: true })}
+                  >
+                    Appear on map
+                  </button>
+                  <button
+                    type="button"
+                    className={`chip${user.discreet || user.invisible ? ' on' : ''}`}
+                    onClick={() => handleSavePublicSettings({ discreet: true })}
+                  >
+                    Be discreet
+                  </button>
+                  <button
+                    type="button"
+                    className={`chip${user.revealPhone ? ' on' : ''}`}
+                    onClick={() =>
+                      handleSavePublicSettings({
+                        revealPhone: !user.revealPhone,
+                        phone: publicPhoneDraft,
+                      })
+                    }
+                  >
+                    {user.revealPhone ? '📞 Phone revealed' : '🔒 Hide phone'}
+                  </button>
+                </div>
+                <div style={{ display: 'flex', gap: '8px', marginTop: '8px', alignItems: 'center' }}>
+                  <input
+                    className="pop-input"
+                    type="tel"
+                    style={{ marginTop: 0 }}
+                    placeholder="Your phone number (optional, e.g. +254 7...)"
+                    value={publicPhoneDraft}
+                    onChange={(e) => setPublicPhoneDraft(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="chip on"
+                    style={{ whiteSpace: 'nowrap' }}
+                    onClick={handleSaveAndShowProviders}
+                  >
+                    Save
+                  </button>
+                </div>
               </div>
-              <div className="chips">
-                <button
-                  type="button"
-                  className={`chip${!user.discreet && !user.invisible ? ' on' : ''}`}
-                  onClick={() => handleSavePublicSettings({ appearOnMap: true })}
-                >
-                  Appear on map
-                </button>
-                <button
-                  type="button"
-                  className={`chip${user.discreet || user.invisible ? ' on' : ''}`}
-                  onClick={() => handleSavePublicSettings({ discreet: true })}
-                >
-                  Be discreet
-                </button>
-                <button
-                  type="button"
-                  className={`chip${user.revealPhone ? ' on' : ''}`}
-                  onClick={() =>
-                    handleSavePublicSettings({
-                      revealPhone: !user.revealPhone,
-                      phone: publicPhoneDraft,
-                    })
-                  }
-                >
-                  {user.revealPhone ? '📞 Phone revealed' : '🔒 Hide phone'}
-                </button>
-              </div>
-              <div style={{ display: 'flex', gap: '8px', marginTop: '8px', alignItems: 'center' }}>
-                <input
-                  className="pop-input"
-                  type="tel"
-                  style={{ marginTop: 0 }}
-                  placeholder="Your phone number (optional, e.g. +254 7...)"
-                  value={publicPhoneDraft}
-                  onChange={(e) => setPublicPhoneDraft(e.target.value)}
-                />
-                <button
-                  type="button"
-                  className="chip on"
-                  style={{ whiteSpace: 'nowrap' }}
-                  onClick={() =>
-                    handleSavePublicSettings({
-                      phone: publicPhoneDraft,
-                      revealPhone: Boolean(user.revealPhone),
-                    })
-                  }
-                >
-                  Save
-                </button>
-              </div>
-            </div>
+            )}
 
             {geoError && (
               <div className="card" style={{ marginTop: '10px', border: '1px solid var(--warn)' }}>
@@ -4375,6 +4494,229 @@ export default function App() {
                 Withdraw
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Red Service Provider Map Pin Summary Card Modal */}
+      {pinModalProvider && (
+        <div
+          className="pop-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Service provider summary"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setPinModalProviderId(null);
+          }}
+        >
+          <div className="pop-modal">
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+              <span
+                className="badge-tag"
+                style={{ background: '#FE2C55', color: '#FFFFFF', border: '1px solid #FFFFFF' }}
+              >
+                ● Service Provider
+              </span>
+              <button
+                type="button"
+                className="chip"
+                style={{ minHeight: '32px', padding: '4px 10px' }}
+                onClick={() => setPinModalProviderId(null)}
+                aria-label="Close provider card"
+              >
+                ×
+              </button>
+            </div>
+
+            <div className="row" style={{ border: 0, padding: '10px 0 4px' }}>
+              <div className="av" style={{ background: '#FE2C55', color: '#FFFFFF' }}>
+                {pinModalProvider.i}
+              </div>
+              <div className="grow">
+                <b style={{ fontSize: '17px' }}>{pinModalProvider.n}</b>
+                <div className="mut">
+                  {pinModalProvider.t} · {pinModalProvider.d} m away
+                </div>
+              </div>
+              {(pinModalProvider.vipBadge ||
+                pinModalProvider.bdsmBadge ||
+                (pinModalProvider.hasLiveShow && pinModalProvider.subscribed)) && (
+                <div className="corner-badges">
+                  {pinModalProvider.vipBadge && <span className="badge-tag badge-vip">VIP</span>}
+                  {pinModalProvider.bdsmBadge && <span className="badge-tag badge-bdsm">BDSM</span>}
+                  {pinModalProvider.hasLiveShow && pinModalProvider.subscribed && (
+                    <span className="badge-tag badge-live-show">● LIVE CUM SHOW</span>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {pinModalProvider.photos && pinModalProvider.photos.length > 0 ? (
+              <div className="pin-summary-photos">
+                {pinModalProvider.photos.slice(0, 2).map((phItem) => (
+                  <div className="pin-summary-photo" key={phItem.id}>
+                    <img src={phItem.url} alt={phItem.caption || pinModalProvider.n} />
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="card" style={{ marginTop: '8px', textAlign: 'center' }}>
+                <div className="mut">No photo uploaded yet</div>
+              </div>
+            )}
+
+            <div className="card" style={{ marginTop: '10px' }}>
+              <b>Services offered</b>
+              <div style={{ marginTop: '6px', display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                {pinModalProvider.sv.slice(0, 4).map((svc) => (
+                  <div
+                    key={svc[0]}
+                    style={{ display: 'flex', justifyContent: 'space-between', fontSize: '13px' }}
+                  >
+                    <span>{svc[0]}</span>
+                    <b>KES {svc[1]}</b>
+                  </div>
+                ))}
+              </div>
+              {(pinModalProvider.outcallPrice !== null || pinModalProvider.incallPrice !== null) && (
+                <div className="mut" style={{ marginTop: '6px' }}>
+                  {pinModalProvider.serviceMode}
+                  {pinModalProvider.outcallPrice !== null
+                    ? ` · Outcall KES ${pinModalProvider.outcallPrice}`
+                    : ''}
+                  {pinModalProvider.incallPrice !== null
+                    ? ` · Incall KES ${pinModalProvider.incallPrice}`
+                    : ''}
+                </div>
+              )}
+            </div>
+
+            <div className="card" style={{ marginTop: '8px' }}>
+              <b>Contact</b>
+              <div className="mut" style={{ marginTop: '4px' }}>
+                {pinModalProvider.subscribed
+                  ? `${pinModalProvider.ph} · ${pinModalProvider.contactPref}`
+                  : 'Subscription expired — contact locked'}
+              </div>
+            </div>
+
+            <div className="grid" style={{ marginTop: '12px' }}>
+              <button
+                type="button"
+                className="btn ghost sm"
+                onClick={() => setPinModalProviderId(null)}
+              >
+                Close
+              </button>
+              <button
+                type="button"
+                className="btn sm"
+                onClick={() => {
+                  const idx = providers.findIndex((p) => p.id === pinModalProvider.id);
+                  if (idx >= 0) setSelectedIndex(idx);
+                  setPinModalProviderId(null);
+                  setTab('home');
+                  setOverlay(null);
+                  setStage('profile');
+                }}
+              >
+                Visit provider profile
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Yellow Public User Map Pin Modal */}
+      {pinModalCustomer && (
+        <div
+          className="pop-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Public user details"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setPinModalCustomer(null);
+          }}
+        >
+          <div className="pop-modal">
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+              <span
+                className="badge-tag"
+                style={{ background: '#FACC15', color: '#010101', border: '1px solid #FFFFFF' }}
+              >
+                ● Public User
+              </span>
+              <button
+                type="button"
+                className="chip"
+                style={{ minHeight: '32px', padding: '4px 10px' }}
+                onClick={() => setPinModalCustomer(null)}
+                aria-label="Close public user card"
+              >
+                ×
+              </button>
+            </div>
+
+            <div className="row" style={{ border: 0, padding: '10px 0 4px' }}>
+              <div className="av" style={{ background: '#FACC15', color: '#010101' }}>
+                {pinModalCustomer.initials}
+              </div>
+              <div className="grow">
+                <b style={{ fontSize: '17px' }}>{pinModalCustomer.name}</b>
+                <div className="mut">
+                  {pinModalCustomer.distanceM === 0
+                    ? 'Your location on the map'
+                    : `${pinModalCustomer.distanceM} m away`}
+                </div>
+              </div>
+            </div>
+
+            <div className="card" style={{ marginTop: '8px' }}>
+              <b>Phone number</b>
+              <div className="mut" style={{ marginTop: '4px' }}>
+                {pinModalCustomer.revealPhone && pinModalCustomer.phone
+                  ? `📞 ${pinModalCustomer.phone}`
+                  : 'Phone number not shared (optional)'}
+              </div>
+            </div>
+
+            {activeRole === 'provider' && pinModalCustomer.id !== user?.id ? (
+              <div className="grid" style={{ marginTop: '12px' }}>
+                <button
+                  type="button"
+                  className="btn ghost sm"
+                  onClick={() => {
+                    const target = pinModalCustomer;
+                    setPinModalCustomer(null);
+                    handleOpenCustomerChat(target);
+                  }}
+                >
+                  Chat
+                </button>
+                <button
+                  type="button"
+                  className="btn sm"
+                  onClick={() => {
+                    const target = pinModalCustomer;
+                    setSelectedCustomer(target);
+                    setPinModalCustomer(null);
+                    setTab('home');
+                    setOverlay('cust_offer');
+                  }}
+                >
+                  Send offer
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                className="btn sm"
+                style={{ marginTop: '12px' }}
+                onClick={() => setPinModalCustomer(null)}
+              >
+                Close
+              </button>
+            )}
           </div>
         </div>
       )}

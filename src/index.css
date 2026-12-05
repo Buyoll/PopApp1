@@ -601,6 +601,27 @@ input:focus-visible {
   box-shadow: 0 0 0 8px rgba(59, 130, 246, 0.28);
 }
 
+.ml-user-pin.role-public {
+  background: #FACC15;
+  border-color: #FFFFFF;
+  cursor: pointer;
+}
+
+.ml-user-pin.role-public.on {
+  background: #FACC15;
+  box-shadow: 0 0 0 8px rgba(250, 204, 21, 0.34);
+}
+
+.ml-user-pin.role-provider {
+  background: #FE2C55;
+  border-color: #FFFFFF;
+}
+
+.ml-user-pin.role-provider.on {
+  background: #FE2C55;
+  box-shadow: 0 0 0 8px rgba(254, 44, 85, 0.32);
+}
+
 .ml-user-pin.inv {
   opacity: 0.65;
   border-style: dashed;
@@ -615,14 +636,41 @@ input:focus-visible {
   animation: mlPulse 1.5s ease-out infinite;
 }
 
+.pin-summary-photos {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.pin-summary-photo {
+  aspect-ratio: 4 / 3;
+  border-radius: 12px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  background: var(--card);
+}
+
+.pin-summary-photo img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
 .ml-nearby-pin {
   width: 16px;
   height: 16px;
   border-radius: 50%;
-  background: #EF4444;
+  background: #FE2C55;
   border: 2.5px solid #FFFFFF;
-  box-shadow: 0 0 0 6px rgba(239, 68, 68, 0.26);
+  box-shadow: 0 0 0 6px rgba(254, 44, 85, 0.28);
   transition: transform 0.3s linear;
+}
+
+.ml-nearby-pin.public-pin {
+  background: #FACC15;
+  box-shadow: 0 0 0 6px rgba(250, 204, 21, 0.28);
 }
 
 @keyframes mlPulse {
@@ -640,32 +688,43 @@ input:focus-visible {
   width: 36px;
   height: 36px;
   border-radius: 50%;
-  background: #1C2028;
-  border: 1.5px solid #2A303C;
-  color: #F4F5F7;
+  background: #FE2C55;
+  border: 2px solid #FFFFFF;
+  color: #FFFFFF;
   font: inherit;
   font-size: 11px;
-  font-weight: 700;
+  font-weight: 800;
   display: grid;
   place-items: center;
   cursor: pointer;
   position: relative;
-  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.45);
+  z-index: 3;
+  box-shadow: 0 0 0 5px rgba(254, 44, 85, 0.26), 0 4px 10px rgba(0, 0, 0, 0.45);
 }
 
 .ml-pin.sel {
-  border: 2.5px solid #FF6B4A;
+  border: 3px solid #FFFFFF;
+  box-shadow: 0 0 0 7px rgba(254, 44, 85, 0.42), 0 4px 12px rgba(0, 0, 0, 0.5);
   width: 40px;
   height: 40px;
 }
 
 .ml-pin.cust {
-  border: 2px solid #7FD6B0;
+  background: #FACC15;
+  border: 2px solid #FFFFFF;
+  color: #010101;
+  box-shadow: 0 0 0 5px rgba(250, 204, 21, 0.3), 0 4px 10px rgba(0, 0, 0, 0.45);
+}
+
+.ml-pin.cust.sel {
+  border: 3px solid #FFFFFF;
+  box-shadow: 0 0 0 7px rgba(250, 204, 21, 0.48), 0 4px 12px rgba(0, 0, 0, 0.5);
 }
 
 .ml-pin.req {
   background: #2B3445;
   border: 2px solid #FF6B4A;
+  color: #FFFFFF;
   cursor: default;
 }
 
