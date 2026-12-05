@@ -1,0 +1,6 @@
+{
+  "name": "PopApp",
+  "description": "Find a service near you, or offer yours. Real-time local service hailing with public, service provider, and admin dashboards.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

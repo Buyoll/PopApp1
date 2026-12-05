@@ -1,0 +1,485 @@
+import React, { useEffect, useRef, useState } from 'react';
+import * as maplibregl from 'maplibre-gl';
+import 'maplibre-gl/dist/maplibre-gl.css';
+
+maplibregl.setWorkerUrl('/maplibre-gl-worker.mjs');
+
+export const OPENFREEMAP_STYLE_URL = 'https://tiles.openfreemap.org/styles/liberty';
+export const NAIROBI_CENTER = { lat: -1.2921, lng: 36.8219 };
+
+export interface MapProvider {
+  id: number;
+  n: string;
+  i: string;
+  t: string;
+  d: number;
+  a: number;
+  lat: number;
+  lng: number;
+  live: boolean;
+  subscribed?: boolean;
+}
+
+export interface MapCustomer {
+  id: string;
+  name: string;
+  initials: string;
+  distanceM: number;
+  lat: number;
+  lng: number;
+}
+
+export interface MapRequest {
+  id: string;
+  n: string;
+  i: string;
+  s: string;
+  d: string;
+  p: number;
+}
+
+export interface LiveMarker {
+  lat: number;
+  lng: number;
+  label?: string;
+  angleDeg?: number;
+}
+
+export interface NearbySocketUser {
+  id: string;
+  lat: number;
+  lng: number;
+  distanceM?: number;
+  role?: string;
+}
+
+interface LyftMapProps {
+  activeRole: 'public' | 'provider' | 'admin';
+  tab: 'home' | 'act' | 'al' | 'wal' | 'notif';
+  stage: 'home' | 'profile' | 'order' | 'search' | 'arrive' | 'serve' | 'done';
+  mode: 'outcall' | 'incall';
+  userLat: number;
+  userLng: number;
+  locationOn: boolean;
+  invisible: boolean;
+  providerSubscribed: boolean;
+  providers: MapProvider[];
+  nearbyUsers: NearbySocketUser[];
+  nearbyCustomers: MapCustomer[];
+  selectedCustomerId: string | null;
+  onPickCustomer: (customer: MapCustomer) => void;
+  selectedIndex: number;
+  query: string;
+  providerRequests: MapRequest[];
+  onPickProvider: (index: number) => void;
+  liveMarker: LiveMarker | null;
+  routeCoords: [number, number][];
+  routeVisible: boolean;
+  etaText: string;
+}
+
+function buildCircleGeoJson(lat: number, lng: number, radiusMeters: number) {
+  const coords: [number, number][] = [];
+  const steps = 64;
+  for (let i = 0; i <= steps; i++) {
+    const theta = (i / steps) * Math.PI * 2;
+    const dLat = (Math.sin(theta) * radiusMeters) / 111320;
+    const dLng = (Math.cos(theta) * radiusMeters) / (111320 * Math.cos((lat * Math.PI) / 180));
+    coords.push([lng + dLng, lat + dLat]);
+  }
+  return {
+    type: 'FeatureCollection' as const,
+    features: [
+      {
+        type: 'Feature' as const,
+        properties: {},
+        geometry: {
+          type: 'Polygon' as const,
+          coordinates: [coords],
+        },
+      },
+    ],
+  };
+}
+
+export function LyftMap({
+  activeRole,
+  tab,
+  stage,
+  mode,
+  userLat,
+  userLng,
+  locationOn,
+  invisible,
+  providerSubscribed,
+  providers,
+  nearbyUsers,
+  nearbyCustomers,
+  selectedCustomerId,
+  onPickCustomer,
+  selectedIndex,
+  query,
+  providerRequests,
+  onPickProvider,
+  liveMarker,
+  routeCoords,
+  routeVisible,
+  etaText,
+}: LyftMapProps) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const mapRef = useRef<maplibregl.Map | null>(null);
+  const styleReadyRef = useRef(false);
+
+  const userMarkerRef = useRef<maplibregl.Marker | null>(null);
+  const userElRef = useRef<HTMLDivElement | null>(null);
+  const nearbyMarkersRef = useRef<Map<string, maplibregl.Marker>>(new Map());
+  const staticMarkersRef = useRef<maplibregl.Marker[]>([]);
+  const liveMarkerObjRef = useRef<maplibregl.Marker | null>(null);
+  const lastAutoCenteredRef = useRef<{ lat: number; lng: number }>({
+    lat: NAIROBI_CENTER.lat,
+    lng: NAIROBI_CENTER.lng,
+  });
+
+  const [mapMoved, setMapMoved] = useState(false);
+
+  const browseMap = stage === 'home' || stage === 'profile' || stage === 'order';
+  const currentProvider = providers[selectedIndex] || providers[0];
+
+  useEffect(() => {
+    if (!containerRef.current || mapRef.current) return;
+
+    const map = new maplibregl.Map({
+      container: containerRef.current,
+      style: OPENFREEMAP_STYLE_URL,
+      center: [36.8219, -1.2921],
+      zoom: 16,
+      attributionControl: false,
+    });
+
+    map.on('load', () => {
+      styleReadyRef.current = true;
+      if (!map.getSource('geofence-100m')) {
+        map.addSource('geofence-100m', {
+          type: 'geojson',
+          data: buildCircleGeoJson(userLat, userLng, 100),
+        });
+        map.addLayer({
+          id: 'geofence-fill',
+          type: 'fill',
+          source: 'geofence-100m',
+          paint: { 'fill-color': '#3B82F6', 'fill-opacity': 0.08 },
+        });
+        map.addLayer({
+          id: 'geofence-line',
+          type: 'line',
+          source: 'geofence-100m',
+          paint: {
+            'line-color': '#3B82F6',
+            'line-width': 1.5,
+            'line-dasharray': [3, 3],
+          },
+        });
+      }
+
+      if (!map.getSource('active-route')) {
+        map.addSource('active-route', {
+          type: 'geojson',
+          data: { type: 'FeatureCollection', features: [] },
+        });
+        map.addLayer({
+          id: 'route-core',
+          type: 'line',
+          source: 'active-route',
+          layout: { 'line-cap': 'round', 'line-join': 'round' },
+          paint: {
+            'line-color': '#FF6B4A',
+            'line-width': 4,
+            'line-dasharray': [2, 2],
+            'line-opacity': 0.9,
+          },
+        });
+      }
+    });
+
+    map.on('moveend', () => {
+      const c = map.getCenter();
+      const dist = Math.hypot(c.lng - userLng, c.lat - userLat);
+      setMapMoved(dist > 0.0004);
+    });
+
+    mapRef.current = map;
+
+    return () => {
+      styleReadyRef.current = false;
+      userMarkerRef.current?.remove();
+      userMarkerRef.current = null;
+      nearbyMarkersRef.current.forEach((m) => m.remove());
+      nearbyMarkersRef.current.clear();
+      staticMarkersRef.current.forEach((m) => m.remove());
+      staticMarkersRef.current = [];
+      liveMarkerObjRef.current?.remove();
+      liveMarkerObjRef.current = null;
+      map.remove();
+      mapRef.current = null;
+    };
+  }, []);
+
+  // Own marker (blue) + 100 m geofence + auto-recenter when real GPS moves significantly
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+
+    if (!userElRef.current) {
+      const el = document.createElement('div');
+      el.className = 'ml-user-pin';
+      userElRef.current = el;
+    }
+    userElRef.current.className = `ml-user-pin${locationOn ? ' on' : ''}${invisible ? ' inv' : ''}${
+      stage === 'search' ? ' searching' : ''
+    }`;
+
+    if (!userMarkerRef.current) {
+      userMarkerRef.current = new maplibregl.Marker({ element: userElRef.current, anchor: 'center' })
+        .setLngLat([userLng, userLat])
+        .addTo(map);
+    } else {
+      userMarkerRef.current.setLngLat([userLng, userLat]);
+    }
+
+    const jumped = Math.hypot(
+      userLng - lastAutoCenteredRef.current.lng,
+      userLat - lastAutoCenteredRef.current.lat
+    );
+    if (locationOn && jumped > 0.002) {
+      lastAutoCenteredRef.current = { lat: userLat, lng: userLng };
+      map.easeTo({ center: [userLng, userLat], zoom: 16, duration: 600 });
+    }
+
+    const updateFence = () => {
+      const src = map.getSource('geofence-100m') as maplibregl.GeoJSONSource | undefined;
+      if (src) {
+        src.setData(buildCircleGeoJson(userLat, userLng, 100));
+      }
+    };
+    if (styleReadyRef.current) updateFence();
+  }, [userLat, userLng, locationOn, invisible, stage]);
+
+  // Nearby live Socket.io markers (red) — move smoothly & remove when out of range or disconnected
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+
+    const currentMap = nearbyMarkersRef.current;
+    const activeIds = new Set(locationOn ? nearbyUsers.map((u) => u.id) : []);
+
+    for (const [id, marker] of currentMap.entries()) {
+      if (!activeIds.has(id)) {
+        marker.remove();
+        currentMap.delete(id);
+      }
+    }
+
+    if (!locationOn) return;
+
+    for (const u of nearbyUsers) {
+      const existing = currentMap.get(u.id);
+      if (existing) {
+        existing.setLngLat([u.lng, u.lat]);
+      } else {
+        const el = document.createElement('div');
+        el.className = 'ml-nearby-pin';
+        el.title = u.distanceM !== undefined ? `${u.distanceM} m away` : 'Nearby user';
+        const marker = new maplibregl.Marker({ element: el, anchor: 'center' })
+          .setLngLat([u.lng, u.lat])
+          .addTo(map);
+        currentMap.set(u.id, marker);
+      }
+    }
+  }, [nearbyUsers, locationOn]);
+
+  // Arrival line (no external routing API)
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !styleReadyRef.current) return;
+    const src = map.getSource('active-route') as maplibregl.GeoJSONSource | undefined;
+    if (!src) return;
+    if (routeVisible && routeCoords.length >= 2) {
+      src.setData({
+        type: 'FeatureCollection',
+        features: [
+          {
+            type: 'Feature',
+            properties: {},
+            geometry: { type: 'LineString', coordinates: routeCoords },
+          },
+        ],
+      });
+    } else {
+      src.setData({ type: 'FeatureCollection', features: [] });
+    }
+  }, [routeCoords, routeVisible]);
+
+  // Interactive provider/customer profile markers for PopApp screens
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+
+    staticMarkersRef.current.forEach((m) => m.remove());
+    staticMarkersRef.current = [];
+
+    if (activeRole === 'public' && tab === 'home' && locationOn) {
+      providers.forEach((p, i) => {
+        const match =
+          !query.trim() ||
+          p.n.toLowerCase().includes(query.trim().toLowerCase()) ||
+          p.t.toLowerCase().includes(query.trim().toLowerCase());
+        const visible = browseMap
+          ? match
+          : i === selectedIndex && !(stage === 'arrive' && mode === 'outcall');
+        if (!visible) return;
+
+        const sel = i === selectedIndex && browseMap;
+        const pinEta = Math.max(1, Math.round(p.d / 10));
+
+        const el = document.createElement('button');
+        el.type = 'button';
+        el.className = `ml-pin${sel ? ' sel' : ''}`;
+        el.onclick = () => onPickProvider(i);
+
+        if (sel) {
+          const etaTag = document.createElement('span');
+          etaTag.className = 'ml-eta';
+          etaTag.textContent = `${pinEta} min`;
+          el.appendChild(etaTag);
+        }
+
+        const txt = document.createElement('span');
+        txt.textContent = p.i;
+        el.appendChild(txt);
+
+        const dot = document.createElement('span');
+        dot.className = `ml-dot${p.live && p.subscribed !== false ? ' live' : ''}`;
+        el.appendChild(dot);
+
+        staticMarkersRef.current.push(
+          new maplibregl.Marker({ element: el, anchor: 'center' })
+            .setLngLat([p.lng, p.lat])
+            .addTo(map)
+        );
+      });
+    }
+
+    if (activeRole === 'provider' && tab === 'home' && locationOn && providerSubscribed) {
+      nearbyCustomers.forEach((c) => {
+        const sel = selectedCustomerId === c.id;
+        const el = document.createElement('button');
+        el.type = 'button';
+        el.className = `ml-pin cust${sel ? ' sel' : ''}`;
+        el.onclick = () => onPickCustomer(c);
+        const txt = document.createElement('span');
+        txt.textContent = c.initials;
+        el.appendChild(txt);
+
+        staticMarkersRef.current.push(
+          new maplibregl.Marker({ element: el, anchor: 'center' })
+            .setLngLat([c.lng, c.lat])
+            .addTo(map)
+        );
+      });
+
+      providerRequests.forEach((q, i) => {
+        const angle = i * 2.4 + 0.8;
+        const rLat = userLat + (Math.sin(angle) * 55) / 111320;
+        const rLng = userLng + (Math.cos(angle) * 55) / (111320 * Math.cos((userLat * Math.PI) / 180));
+        const el = document.createElement('div');
+        el.className = 'ml-pin req';
+        el.textContent = q.i;
+        staticMarkersRef.current.push(
+          new maplibregl.Marker({ element: el, anchor: 'center' })
+            .setLngLat([rLng, rLat])
+            .addTo(map)
+        );
+      });
+    }
+  }, [
+    activeRole,
+    tab,
+    stage,
+    mode,
+    userLat,
+    userLng,
+    locationOn,
+    providerSubscribed,
+    providers,
+    nearbyCustomers,
+    selectedCustomerId,
+    selectedIndex,
+    query,
+    providerRequests,
+    browseMap,
+    onPickCustomer,
+    onPickProvider,
+  ]);
+
+  // Moving arrival marker
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+
+    if (!liveMarker) {
+      liveMarkerObjRef.current?.remove();
+      liveMarkerObjRef.current = null;
+      return;
+    }
+
+    const el = document.createElement('div');
+    el.className = liveMarker.label ? 'ml-car' : 'ml-user-pin on';
+    if (liveMarker.label) {
+      if (stage === 'arrive' && currentProvider) {
+        const tag = document.createElement('span');
+        tag.className = 'ml-car-eta';
+        tag.textContent = `${liveMarker.label} · ${etaText}`;
+        el.appendChild(tag);
+      }
+      const body = document.createElement('div');
+      body.className = 'ml-car-body';
+      body.style.transform = `rotate(${liveMarker.angleDeg ?? 0}deg)`;
+      el.appendChild(body);
+    }
+
+    if (liveMarkerObjRef.current) {
+      liveMarkerObjRef.current.remove();
+    }
+    liveMarkerObjRef.current = new maplibregl.Marker({ element: el, anchor: 'center' })
+      .setLngLat([liveMarker.lng, liveMarker.lat])
+      .addTo(map);
+  }, [liveMarker, stage, currentProvider, etaText]);
+
+  return (
+    <>
+      <div ref={containerRef} id="map-canvas" style={{ width: '100%', height: '100%' }} />
+      <div className="ml-scale">100 m · OpenFreeMap</div>
+      {mapMoved && (
+        <button
+          type="button"
+          className="pill"
+          onClick={() => {
+            mapRef.current?.flyTo({ center: [userLng, userLat], zoom: 16, duration: 400 });
+            setMapMoved(false);
+          }}
+          style={{
+            position: 'absolute',
+            right: '12px',
+            bottom: '34px',
+            padding: '7px 12px',
+            fontSize: '12px',
+            zIndex: 5,
+          }}
+          aria-label="Recenter map"
+        >
+          ⌖ Center
+        </button>
+      )}
+    </>
+  );
+}

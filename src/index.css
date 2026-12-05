@@ -1,0 +1,775 @@
+@import "tailwindcss";
+
+:root {
+  --red: #010101;
+  --bg: #010101;
+  --ink: #FFFFFF;
+  --mut: #9CA0AB;
+  --card: #161823;
+  --line: #2B2D3A;
+  --acc: #FE2C55;
+  --onacc: #FFFFFF;
+  --map: #151922;
+  --av: #252836;
+  --ok: #25F4EE;
+  --warn: #FE2C55;
+  box-sizing: border-box;
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  width: 100%;
+}
+
+body {
+  background: var(--red);
+  color: var(--ink);
+  font-family: Inter, system-ui, -apple-system, "Segoe UI", sans-serif;
+  display: flex;
+  justify-content: center;
+}
+
+#root {
+  display: flex;
+  justify-content: center;
+}
+
+#app {
+  width: 100%;
+  max-width: 480px;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  background: var(--bg);
+}
+
+#map {
+  flex: 1;
+  min-height: 52%;
+  position: relative;
+  background: var(--map);
+  overflow: hidden;
+}
+
+#map > svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.top {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  top: 10px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+  pointer-events: none;
+}
+
+.pill {
+  pointer-events: auto;
+  background: var(--card);
+  color: var(--ink);
+  border: 0;
+  border-radius: 999px;
+  padding: 9px 14px;
+  font: inherit;
+  font-weight: 700;
+  font-size: 14px;
+  cursor: pointer;
+  position: relative;
+}
+
+.top .pill {
+  padding: 5px 10px;
+  font-size: 11px;
+  line-height: 1.2;
+}
+
+.pill b {
+  color: var(--acc);
+}
+
+.top .tiktok-logo-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: #010101;
+  border: 1px solid #2B2D3A;
+  color: #FFFFFF;
+  cursor: default;
+  padding: 5px 10px;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+
+.tiktok-logo-icon {
+  width: 23px;
+  height: 23px;
+  display: block;
+  flex-shrink: 0;
+  transform: rotate(180deg);
+}
+
+.tiktok-wordmark {
+  color: #FFFFFF;
+  text-shadow: -1px -0.5px 0 #25F4EE, 1px 0.5px 0 #FE2C55;
+}
+
+.tiktok-logo-pill .tiktok-wordmark b {
+  color: #FFFFFF;
+}
+
+.badge {
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  min-width: 15px;
+  height: 15px;
+  border-radius: 8px;
+  background: var(--acc);
+  color: var(--onacc);
+  font-size: 10px;
+  display: grid;
+  place-items: center;
+}
+
+#sheet {
+  background: var(--bg);
+  border-radius: 24px 24px 0 0;
+  margin-top: -24px;
+  position: relative;
+  padding: 14px 20px 14px;
+  max-height: 41%;
+  overflow-y: auto;
+}
+
+.grab {
+  width: 38px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--line);
+  margin: 0 auto 12px;
+}
+
+h1 {
+  font-size: 24px;
+  margin: 0 0 4px;
+  font-weight: 700;
+}
+
+h2 {
+  font-size: 18px;
+  margin: 0;
+  font-weight: 700;
+}
+
+.mut {
+  color: var(--mut);
+  font-size: 13px;
+}
+
+.pop-input {
+  width: 100%;
+  height: 52px;
+  border-radius: 14px;
+  border: 0;
+  background: var(--card);
+  color: var(--ink);
+  padding: 0 16px;
+  font: inherit;
+  font-size: 15px;
+  margin-top: 10px;
+}
+
+.pop-input::placeholder {
+  color: var(--mut);
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 4px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  width: 100%;
+  text-align: left;
+  cursor: pointer;
+}
+
+.row:last-child {
+  border-bottom: 0;
+}
+
+.av {
+  border-radius: 50%;
+  background: var(--av);
+  display: grid;
+  place-items: center;
+  font-weight: 600;
+  flex: none;
+  width: 44px;
+  height: 44px;
+}
+
+.av.big {
+  width: 96px;
+  height: 96px;
+  font-size: 32px;
+  font-weight: 700;
+  margin: 4px auto 8px;
+}
+
+.grow {
+  flex: 1;
+  min-width: 0;
+}
+
+.btn {
+  width: 100%;
+  border: 0;
+  border-radius: 26px;
+  height: 52px;
+  background: var(--acc);
+  color: var(--onacc);
+  font: inherit;
+  font-weight: 700;
+  font-size: 16px;
+  cursor: pointer;
+  margin-top: 10px;
+}
+
+.btn.ghost {
+  background: transparent;
+  color: var(--ink);
+  border: 1px solid var(--line);
+  font-weight: 600;
+}
+
+.btn.sm {
+  height: 44px;
+  font-size: 14px;
+  margin: 0;
+  border-radius: 22px;
+}
+
+.ride {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  border-radius: 14px;
+  border: 2px solid transparent;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  width: 100%;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ride.sel {
+  border-color: var(--acc);
+  background: var(--card);
+}
+
+.price {
+  font-weight: 700;
+}
+
+.chips {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+  flex-wrap: wrap;
+}
+
+.chip {
+  border: 1px solid var(--line);
+  background: none;
+  color: var(--ink);
+  padding: 10px 14px;
+  border-radius: 999px;
+  font: inherit;
+  font-weight: 600;
+  font-size: 13px;
+  cursor: pointer;
+  min-height: 40px;
+}
+
+.chip.on {
+  background: var(--acc);
+  color: var(--onacc);
+  border-color: var(--acc);
+}
+
+.seg {
+  display: flex;
+  background: var(--card);
+  border-radius: 14px;
+  padding: 4px;
+  margin-top: 10px;
+}
+
+.seg button {
+  flex: 1;
+  height: 44px;
+  border: 0;
+  border-radius: 11px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.seg button.on {
+  background: var(--acc);
+  color: var(--onacc);
+  font-weight: 700;
+}
+
+.card {
+  background: var(--card);
+  border-radius: 16px;
+  padding: 12px 14px;
+}
+
+.grid {
+  display: flex;
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.grid > * {
+  flex: 1;
+}
+
+.big {
+  font-size: 20px;
+  font-weight: 700;
+}
+
+.bar {
+  height: 6px;
+  background: var(--card);
+  border-radius: 3px;
+  overflow: hidden;
+  margin: 12px 0;
+}
+
+.bar i {
+  display: block;
+  height: 100%;
+  width: 0;
+  background: var(--acc);
+}
+
+.bub {
+  border-radius: 18px;
+  padding: 10px 14px;
+  max-width: 75%;
+  font-size: 15px;
+  margin-top: 8px;
+  background: var(--card);
+}
+
+.bub.me {
+  background: var(--acc);
+  color: var(--onacc);
+  margin-left: auto;
+}
+
+.stars {
+  display: flex;
+  gap: 6px;
+  justify-content: center;
+  margin: 10px 0;
+}
+
+.stars button {
+  font-size: 34px;
+  background: none;
+  border: 0;
+  cursor: pointer;
+  color: var(--line);
+  padding: 0;
+}
+
+.stars button.on {
+  color: var(--acc);
+}
+
+.wk {
+  display: flex;
+  gap: 6px;
+  align-items: flex-end;
+  height: 60px;
+  margin-top: 10px;
+}
+
+.wk div {
+  flex: 1;
+  text-align: center;
+  font-size: 11px;
+  color: var(--mut);
+}
+
+.wk i {
+  display: block;
+  background: var(--acc);
+  border-radius: 4px;
+  margin-bottom: 4px;
+}
+
+.pop-nav {
+  display: flex;
+  border-top: 1px solid var(--line);
+  background: var(--bg);
+}
+
+.pop-nav button {
+  flex: 1;
+  padding: 12px;
+  border: 0;
+  background: none;
+  color: var(--mut);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.pop-nav button.on {
+  color: var(--acc);
+}
+
+button:focus-visible,
+input:focus-visible {
+  outline: 3px solid var(--acc);
+  outline-offset: 2px;
+}
+
+@keyframes pulse {
+  0% {
+    r: 9;
+    opacity: 0.7;
+  }
+  100% {
+    r: 90;
+    opacity: 0;
+  }
+}
+
+.pulse {
+  animation: pulse 1.6s ease-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pulse {
+    animation: none;
+  }
+}
+
+#toast {
+  position: absolute;
+  left: 50%;
+  top: 60px;
+  transform: translateX(-50%);
+  background: var(--ink);
+  color: var(--bg);
+  padding: 8px 14px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 700;
+  opacity: 0;
+  transition: opacity 0.2s;
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+#toast.on {
+  opacity: 1;
+}
+
+.pop-modal-backdrop {
+  position: absolute;
+  inset: 0;
+  background: rgba(1, 1, 1, 0.84);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  z-index: 30;
+}
+
+.pop-modal {
+  width: 100%;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  padding: 18px;
+}
+
+.photo-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.photo-tile {
+  position: relative;
+  aspect-ratio: 1 / 1;
+  border-radius: 12px;
+  overflow: hidden;
+  background: var(--card);
+  border: 1px solid var(--line);
+}
+
+.photo-tile img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.photo-del {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 20px;
+  height: 20px;
+  border-radius: 10px;
+  border: 0;
+  background: rgba(15, 17, 21, 0.85);
+  color: var(--ink);
+  font-size: 12px;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+}
+
+.ml-scale {
+  position: absolute;
+  left: 12px;
+  bottom: 32px;
+  font-size: 10px;
+  font-weight: 600;
+  color: #9AA3B2;
+  background: rgba(21, 25, 34, 0.78);
+  padding: 3px 8px;
+  border-radius: 999px;
+  pointer-events: none;
+  z-index: 4;
+}
+
+.ml-user-pin {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #60A5FA;
+  opacity: 0.75;
+  border: 2px solid #FFFFFF;
+  position: relative;
+  transition: transform 0.25s linear;
+}
+
+.ml-user-pin.on {
+  width: 18px;
+  height: 18px;
+  opacity: 1;
+  background: #3B82F6;
+  border: 2.5px solid #FFFFFF;
+  box-shadow: 0 0 0 8px rgba(59, 130, 246, 0.28);
+}
+
+.ml-user-pin.inv {
+  opacity: 0.65;
+  border-style: dashed;
+}
+
+.ml-user-pin.searching::after {
+  content: '';
+  position: absolute;
+  inset: -18px;
+  border-radius: 50%;
+  border: 2px solid #3B82F6;
+  animation: mlPulse 1.5s ease-out infinite;
+}
+
+.ml-nearby-pin {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #EF4444;
+  border: 2.5px solid #FFFFFF;
+  box-shadow: 0 0 0 6px rgba(239, 68, 68, 0.26);
+  transition: transform 0.3s linear;
+}
+
+@keyframes mlPulse {
+  0% {
+    transform: scale(0.4);
+    opacity: 0.8;
+  }
+  100% {
+    transform: scale(2.2);
+    opacity: 0;
+  }
+}
+
+.ml-pin {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: #1C2028;
+  border: 1.5px solid #2A303C;
+  color: #F4F5F7;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  position: relative;
+  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.45);
+}
+
+.ml-pin.sel {
+  border: 2.5px solid #FF6B4A;
+  width: 40px;
+  height: 40px;
+}
+
+.ml-pin.cust {
+  border: 2px solid #7FD6B0;
+}
+
+.ml-pin.req {
+  background: #2B3445;
+  border: 2px solid #FF6B4A;
+  cursor: default;
+}
+
+.ml-dot {
+  position: absolute;
+  top: -1px;
+  right: -1px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #9AA3B2;
+  border: 1.5px solid #0F1115;
+}
+
+.ml-dot.live {
+  background: #7FD6B0;
+}
+
+.ml-eta {
+  position: absolute;
+  top: -22px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: #FF6B4A;
+  color: #0F1115;
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.ml-car {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ml-car-body {
+  width: 26px;
+  height: 16px;
+  border-radius: 6px;
+  background: #F4F5F7;
+  border: 2px solid #FF6B4A;
+  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.5);
+  position: relative;
+}
+
+.ml-car-body::after {
+  content: '';
+  position: absolute;
+  right: 3px;
+  top: 2px;
+  width: 4px;
+  height: 8px;
+  border-radius: 1px;
+  background: #FF6B4A;
+}
+
+.ml-car-eta {
+  position: absolute;
+  top: -24px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: #1C2028;
+  color: #F4F5F7;
+  border: 1px solid #FF6B4A;
+  font-size: 9px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.pop-select {
+  width: 100%;
+  height: 52px;
+  border-radius: 14px;
+  border: 0;
+  background: var(--card);
+  color: var(--ink);
+  padding: 0 16px;
+  font: inherit;
+  font-size: 15px;
+  margin-top: 10px;
+}
+
+.pop-textarea {
+  width: 100%;
+  min-height: 84px;
+  border-radius: 14px;
+  border: 0;
+  background: var(--card);
+  color: var(--ink);
+  padding: 12px 16px;
+  font: inherit;
+  font-size: 15px;
+  margin-top: 10px;
+  resize: vertical;
+}
+
+.pop-textarea::placeholder {
+  color: var(--mut);
+}
+
+

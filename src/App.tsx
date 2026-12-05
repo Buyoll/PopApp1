@@ -1,0 +1,3764 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { io, type Socket } from 'socket.io-client';
+import {
+  type LiveMarker,
+  LyftMap,
+  type MapCustomer,
+  NAIROBI_CENTER,
+  type NearbySocketUser,
+} from './components/LyftMap';
+
+type Role = 'public' | 'provider' | 'admin';
+type PublicStage = 'home' | 'profile' | 'order' | 'search' | 'arrive' | 'serve' | 'done';
+type Tab = 'home' | 'act' | 'al' | 'wal' | 'notif';
+type Overlay = null | 'chat' | 'contact' | 'cust_chat' | 'cust_offer' | 'reward';
+
+interface PhotoItem {
+  id: number;
+  url: string;
+  caption: string;
+}
+
+interface Provider {
+  id: number;
+  userId: string | null;
+  n: string;
+  i: string;
+  t: string;
+  d: number;
+  a: number;
+  lat: number;
+  lng: number;
+  bio: string;
+  about: string;
+  gender: string;
+  sexualOrientation: string;
+  county: string;
+  city: string;
+  f: number;
+  l: number;
+  ph: string;
+  sv: [string, number][];
+  location: string;
+  serviceMode: string;
+  incallPrice: number | null;
+  outcallPrice: number | null;
+  contactPref: string;
+  live: boolean;
+  locationOn: boolean;
+  balance: number;
+  subscribed: boolean;
+  subscriptionExpiresAt: number | null;
+  daysLeft: number;
+  photos: PhotoItem[];
+  photoCount: number;
+  earnings: number;
+  jobs: number;
+  rating: number;
+  status: string;
+  blacklisted?: boolean;
+}
+
+interface AlertItem {
+  id: number;
+  provider_id: number;
+  message: string;
+  time_label: string;
+  provider_name: string;
+  provider_initials: string;
+}
+
+interface OfferItem {
+  id: string;
+  service_name: string;
+  price: number;
+  message: string;
+  created_at: number;
+  provider_id: number;
+  provider_name: string;
+  provider_initials: string;
+}
+
+interface ProviderNotification {
+  id: number;
+  title: string;
+  body: string;
+  is_read: number;
+  created_at: number;
+}
+
+interface MyDepositItem {
+  id: number;
+  depositType?: 'provider' | 'public_coins';
+  n: string;
+  c: string;
+  amount: number;
+  t: string;
+  status: string;
+}
+
+interface WithdrawalItem {
+  id: number;
+  providerName: string;
+  phone: string;
+  amount: number;
+  status: string;
+  t: string;
+  createdAt: number;
+}
+
+interface CoinTransferItem {
+  id: number;
+  fromUserId: string;
+  fromName: string;
+  toProviderId: number;
+  toProviderName: string;
+  coins: number;
+  kesValue: number;
+  message: string;
+  createdAt: number;
+}
+
+interface ActivityItem {
+  id: string;
+  d: number;
+  p: string;
+  i: string;
+  s: string;
+  f: number;
+  r: number;
+}
+
+interface PendingRequest {
+  id: string;
+  n: string;
+  i: string;
+  s: string;
+  d: string;
+  p: number;
+  providerId: number;
+}
+
+interface PendingDeposit {
+  id: number;
+  depositType?: 'provider' | 'public_coins';
+  n: string;
+  c: string;
+  t: string;
+  amount: number;
+}
+
+interface AdminProviderItem {
+  id: number;
+  n: string;
+  t: string;
+  balance: number;
+  subscribed: boolean;
+  blacklisted: boolean;
+  photoCount: number;
+  isUserOwned: boolean;
+}
+
+interface AdminPublicUserItem {
+  id: string;
+  name: string;
+  coinBalance: number;
+  isGuest: boolean;
+  locationOn: boolean;
+}
+
+interface BankingEntryItem {
+  id: number;
+  fiscalYear: number;
+  source: 'provider_deposit' | 'public_coin_deposit' | 'subscription';
+  amount: number;
+  label: string;
+  code: string;
+  createdAt: number;
+}
+
+interface BankingMonthlyItem {
+  month: string;
+  total: number;
+  isCurrent?: boolean;
+}
+
+interface BankingArchiveItem {
+  year: number;
+  archiveLabel: string;
+  totalRevenue: number;
+  providerDepositsTotal: number;
+  publicCoinDepositsTotal: number;
+  subscriptionsTotal: number;
+  entryCount: number;
+  monthlyBreakdown: { month: string; total: number }[];
+  closedAt: number;
+}
+
+interface BankingSummary {
+  activeYear: number;
+  todayTotal: number;
+  monthTotal: number;
+  yearTotal: number;
+  allTimeTotal: number;
+  providerDepositsTotal: number;
+  publicCoinDepositsTotal: number;
+  subscriptionsTotal: number;
+  monthlyBreakdown: BankingMonthlyItem[];
+  recentEntries: BankingEntryItem[];
+  archivedYears: BankingArchiveItem[];
+}
+
+interface AdminStats {
+  pending: number;
+  pendingProviders: number;
+  pendingPublic: number;
+  active: number;
+  expiring: number;
+  suspended: number;
+  blacklisted: number;
+}
+
+interface UserSession {
+  id: string;
+  name: string;
+  role: Role;
+  isGuest: boolean;
+  adminUnlocked: boolean;
+  coinBalance?: number;
+  locationOn: boolean;
+  invisible?: boolean;
+  lat?: number;
+  lng?: number;
+}
+
+const KENYA_COUNTIES = [
+  'Nairobi',
+  'Mombasa',
+  'Kisumu',
+  'Nakuru',
+  'Kiambu',
+  'Uasin Gishu',
+  'Machakos',
+  'Kajiado',
+  'Kilifi',
+  'Nyeri',
+  'Other',
+];
+
+const GENDER_OPTIONS = ['Woman', 'Man', 'Non-binary', 'Prefer not to say'];
+const ORIENTATION_OPTIONS = ['Straight', 'Gay', 'Lesbian', 'Bisexual', 'Queer', 'Prefer not to say'];
+
+const ROLE_LABELS: Record<Role, string> = {
+  public: 'Public',
+  provider: 'Service provider',
+  admin: 'Admin',
+};
+
+function compressImageToDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Could not read file'));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('Invalid image file'));
+      img.onload = () => {
+        const maxSide = 640;
+        const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
+        const w = Math.max(1, Math.round(img.width * scale));
+        const h = Math.max(1, Math.round(img.height * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          reject(new Error('Canvas unavailable'));
+          return;
+        }
+        ctx.drawImage(img, 0, 0, w, h);
+        resolve(canvas.toDataURL('image/jpeg', 0.78));
+      };
+      img.src = String(reader.result);
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+export default function App() {
+  const [token, setToken] = useState<string | null>(null);
+  const [user, setUser] = useState<UserSession | null>(null);
+  const [providers, setProviders] = useState<Provider[]>([]);
+  const [alerts, setAlerts] = useState<AlertItem[]>([]);
+  const [followedIds, setFollowedIds] = useState<number[]>([]);
+  const [likedIds, setLikedIds] = useState<number[]>([]);
+  const [activity, setActivity] = useState<ActivityItem[]>([]);
+  const [incomingOffers, setIncomingOffers] = useState<OfferItem[]>([]);
+  const [nearbyCustomers, setNearbyCustomers] = useState<MapCustomer[]>([]);
+  const [notifications, setNotifications] = useState<ProviderNotification[]>([]);
+  const [myDeposits, setMyDeposits] = useState<MyDepositItem[]>([]);
+  const [myWithdrawals, setMyWithdrawals] = useState<WithdrawalItem[]>([]);
+  const [myCoinTransfers, setMyCoinTransfers] = useState<CoinTransferItem[]>([]);
+  const [myProviderProfile, setMyProviderProfile] = useState<Provider | null>(null);
+  const [providerDash, setProviderDash] = useState<{
+    earnings: number;
+    jobs: number;
+    balance: number;
+    live: boolean;
+    subscribed: boolean;
+    blacklisted?: boolean;
+    daysLeft: number;
+    photoCount: number;
+    rating: number;
+    requests: PendingRequest[];
+    pendingDepositCount: number;
+  }>({
+    earnings: 0,
+    jobs: 0,
+    balance: 0,
+    live: false,
+    subscribed: false,
+    blacklisted: false,
+    daysLeft: 0,
+    photoCount: 0,
+    rating: 5.0,
+    requests: [],
+    pendingDepositCount: 0,
+  });
+
+  const [adminStatus, setAdminStatus] = useState<{ configured: boolean; unlocked: boolean }>({
+    configured: false,
+    unlocked: false,
+  });
+  const [adminSubTab, setAdminSubTab] = useState<'providers' | 'public' | 'banking'>('providers');
+  const [adminProviderDeposits, setAdminProviderDeposits] = useState<PendingDeposit[]>([]);
+  const [adminPublicDeposits, setAdminPublicDeposits] = useState<PendingDeposit[]>([]);
+  const [adminPublicUsers, setAdminPublicUsers] = useState<AdminPublicUserItem[]>([]);
+  const [adminWithdrawals, setAdminWithdrawals] = useState<WithdrawalItem[]>([]);
+  const [adminProviders, setAdminProviders] = useState<AdminProviderItem[]>([]);
+  const [adminStats, setAdminStats] = useState<AdminStats>({
+    pending: 0,
+    pendingProviders: 0,
+    pendingPublic: 0,
+    active: 0,
+    expiring: 0,
+    suspended: 0,
+    blacklisted: 0,
+  });
+  const [adminBanking, setAdminBanking] = useState<BankingSummary>(() => ({
+    activeYear: new Date().getFullYear(),
+    todayTotal: 0,
+    monthTotal: 0,
+    yearTotal: 0,
+    allTimeTotal: 0,
+    providerDepositsTotal: 0,
+    publicCoinDepositsTotal: 0,
+    subscriptionsTotal: 0,
+    monthlyBreakdown: [],
+    recentEntries: [],
+    archivedYears: [],
+  }));
+  const [adminPasscode, setAdminPasscode] = useState('');
+
+  const [stage, setStage] = useState<PublicStage>('home');
+  const [tab, setTab] = useState<Tab>('home');
+  const [overlay, setOverlay] = useState<Overlay>(null);
+  const [selectedIndex, setSelectedIndex] = useState(0);
+  const [selectedCustomer, setSelectedCustomer] = useState<MapCustomer | null>(null);
+  const [serviceIndex, setServiceIndex] = useState(0);
+  const [mode, setMode] = useState<'outcall' | 'incall'>('outcall');
+  const [pay, setPay] = useState<'Cash' | 'M-Pesa'>('Cash');
+  const [query, setQuery] = useState('');
+  const [msgs, setMsgs] = useState<[string, string][]>([]);
+  const [msgDraft, setMsgDraft] = useState('');
+  const [offerDraftMsg, setOfferDraftMsg] = useState('');
+  const [offerSvcIdx, setOfferSvcIdx] = useState(0);
+  const [rate, setRate] = useState(5);
+  const [tip, setTip] = useState(0);
+  const [activeOrderId, setActiveOrderId] = useState<string | null>(null);
+  const [etaText, setEtaText] = useState('5 min');
+  const [serveProgress, setServeProgress] = useState(0);
+  const [liveMarker, setLiveMarker] = useState<LiveMarker | null>(null);
+  const [routeCoords, setRouteCoords] = useState<[number, number][]>([]);
+  const [routeVisible, setRouteVisible] = useState(false);
+  const [nearbyUsers, setNearbyUsers] = useState<NearbySocketUser[]>([]);
+  const [liveCoords, setLiveCoords] = useState<{ lat: number; lng: number } | null>(null);
+  const [geoError, setGeoError] = useState<string | null>(null);
+
+  // Auth form state
+  const [suRole, setSuRole] = useState<'public' | 'provider'>('public');
+  const [suLogin, setSuLogin] = useState(false);
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
+
+  // Provider setup form state
+  const [pn, setPn] = useState('');
+  const [about, setAbout] = useState('');
+  const [gender, setGender] = useState('Woman');
+  const [sexualOrientation, setSexualOrientation] = useState('Straight');
+  const [county, setCounty] = useState('Nairobi');
+  const [city, setCity] = useState('Nairobi');
+  const [ps, setPs] = useState('');
+  const [pm, setPm] = useState<'Outcall' | 'Incall' | 'Both'>('Outcall');
+  const [incallPrice, setIncallPrice] = useState('');
+  const [outcallPrice, setOutcallPrice] = useState('');
+  const [ph, setPh] = useState('');
+  const [pc, setPc] = useState<'Clients call me' | 'Clients WhatsApp me'>('Clients call me');
+  const [setupPhotos, setSetupPhotos] = useState<{ dataUrl: string; caption: string }[]>([]);
+
+  // Deposit popup modal state (shared by Provider & Public Coin Wallet)
+  const [depositModalOpen, setDepositModalOpen] = useState(false);
+  const [mpesaCode, setMpesaCode] = useState('');
+  const [depositAmount, setDepositAmount] = useState('250');
+
+  // Provider cash withdrawal modal state
+  const [withdrawModalOpen, setWithdrawModalOpen] = useState(false);
+  const [withdrawAmount, setWithdrawAmount] = useState('250');
+  const [withdrawPhone, setWithdrawPhone] = useState('');
+
+  // Public coin reward overlay state
+  const [rewardCoins, setRewardCoins] = useState('50');
+  const [rewardMessage, setRewardMessage] = useState('');
+
+  const [toastMsg, setToastMsg] = useState('');
+  const [toastOn, setToastOn] = useState(false);
+
+  const toastTimerRef = useRef<number | null>(null);
+  const rafRef = useRef<number>(0);
+  const searchTimerRef = useRef<number | null>(null);
+  const sheetRef = useRef<HTMLDivElement | null>(null);
+  const msgInputRef = useRef<HTMLInputElement | null>(null);
+  const photoInputRef = useRef<HTMLInputElement | null>(null);
+  const setupPhotoInputRef = useRef<HTMLInputElement | null>(null);
+  const socketRef = useRef<Socket | null>(null);
+  const stageRef = useRef<PublicStage>(stage);
+  const userRef = useRef<UserSession | null>(user);
+  const providersRef = useRef<Provider[]>(providers);
+  const selectedIndexRef = useRef<number>(selectedIndex);
+  const selectedCustomerRef = useRef<MapCustomer | null>(selectedCustomer);
+  const tokenRef = useRef<string | null>(token);
+
+  useEffect(() => {
+    stageRef.current = stage;
+  }, [stage]);
+
+  useEffect(() => {
+    userRef.current = user;
+  }, [user]);
+
+  useEffect(() => {
+    providersRef.current = providers;
+  }, [providers]);
+
+  useEffect(() => {
+    selectedIndexRef.current = selectedIndex;
+  }, [selectedIndex]);
+
+  useEffect(() => {
+    selectedCustomerRef.current = selectedCustomer;
+  }, [selectedCustomer]);
+
+  useEffect(() => {
+    tokenRef.current = token;
+    if (socketRef.current && socketRef.current.connected && token) {
+      socketRef.current.emit('auth', { token });
+    }
+  }, [token]);
+
+  const toast = useCallback((t: string) => {
+    setToastMsg(t);
+    setToastOn(true);
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => setToastOn(false), 2200);
+  }, []);
+
+  const apiFetch = useCallback(
+    async <T,>(url: string, options: RequestInit = {}, overrideToken?: string): Promise<T> => {
+      const activeTok = overrideToken ?? tokenRef.current;
+      const headers = new Headers(options.headers);
+      if (!headers.has('Content-Type') && options.body) {
+        headers.set('Content-Type', 'application/json');
+      }
+      if (activeTok) {
+        headers.set('Authorization', `Bearer ${activeTok}`);
+      }
+      const res = await fetch(url, { ...options, headers });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error((data as { error?: string }).error || 'Request failed');
+      }
+      return data as T;
+    },
+    []
+  );
+
+  const refreshBootstrap = useCallback(
+    async (overrideToken?: string) => {
+      try {
+        const data = await apiFetch<{
+          providers: Provider[];
+          alerts: AlertItem[];
+          user: UserSession | null;
+          followedIds?: number[];
+          likedIds?: number[];
+          activity?: ActivityItem[];
+          incomingOffers?: OfferItem[];
+          nearbyCustomers?: MapCustomer[];
+          notifications?: ProviderNotification[];
+          myDeposits?: MyDepositItem[];
+          myWithdrawals?: WithdrawalItem[];
+          myCoinTransfers?: CoinTransferItem[];
+          myProviderProfile?: Provider | null;
+          providerDashboard?: typeof providerDash;
+        }>('/api/bootstrap', {}, overrideToken);
+
+        setProviders(data.providers);
+        setAlerts(data.alerts);
+        if (data.user) {
+          setUser(data.user);
+          setFollowedIds(data.followedIds || []);
+          setLikedIds(data.likedIds || []);
+          setActivity(data.activity || []);
+          setIncomingOffers(data.incomingOffers || []);
+          setNearbyCustomers(data.nearbyCustomers || []);
+          setNotifications(data.notifications || []);
+          setMyDeposits(data.myDeposits || []);
+          setMyWithdrawals(data.myWithdrawals || []);
+          setMyCoinTransfers(data.myCoinTransfers || []);
+          setMyProviderProfile(data.myProviderProfile ?? null);
+          if (data.providerDashboard) {
+            setProviderDash(data.providerDashboard);
+          }
+          setPn((prev) => prev || data.user!.name);
+        }
+      } catch (err) {
+        console.error(err);
+      }
+    },
+    [apiFetch]
+  );
+
+  const fetchAdminDashboard = useCallback(
+    async (overrideToken?: string) => {
+      try {
+        const data = await apiFetch<{
+          pendingDeposits: PendingDeposit[];
+          pendingProviderDeposits?: PendingDeposit[];
+          pendingPublicDeposits?: PendingDeposit[];
+          pendingWithdrawals: WithdrawalItem[];
+          publicUsers?: AdminPublicUserItem[];
+          providers: AdminProviderItem[];
+          stats: AdminStats;
+          banking?: BankingSummary;
+        }>('/api/admin/dashboard', {}, overrideToken);
+        const provDeps =
+          data.pendingProviderDeposits ||
+          (data.pendingDeposits || []).filter((d) => d.depositType !== 'public_coins');
+        const pubDeps =
+          data.pendingPublicDeposits ||
+          (data.pendingDeposits || []).filter((d) => d.depositType === 'public_coins');
+        setAdminProviderDeposits(provDeps);
+        setAdminPublicDeposits(pubDeps);
+        setAdminPublicUsers(data.publicUsers || []);
+        setAdminWithdrawals(data.pendingWithdrawals || []);
+        setAdminProviders(data.providers || []);
+        setAdminStats(data.stats);
+        if (data.banking) {
+          setAdminBanking(data.banking);
+        }
+      } catch {
+        // Not unlocked yet
+      }
+    },
+    [apiFetch]
+  );
+
+  useEffect(() => {
+    refreshBootstrap();
+  }, [refreshBootstrap]);
+
+  useEffect(() => {
+    const socket = io();
+    socketRef.current = socket;
+
+    socket.on('connect', () => {
+      if (tokenRef.current) {
+        socket.emit('auth', { token: tokenRef.current });
+      }
+    });
+
+    socket.on('nearby', (list: NearbySocketUser[]) => {
+      setNearbyUsers(Array.isArray(list) ? list : []);
+    });
+
+    socket.on('event', (msg: { type: string; data: unknown }) => {
+      try {
+        if (
+          msg.type === 'providers:changed' ||
+          msg.type === 'provider:updated' ||
+          msg.type === 'order:created' ||
+          msg.type === 'order:updated' ||
+          msg.type === 'deposit:created' ||
+          msg.type === 'deposit:resolved' ||
+          msg.type === 'withdrawal:created' ||
+          msg.type === 'withdrawal:completed' ||
+          msg.type === 'wallet:updated' ||
+          msg.type === 'banking:updated' ||
+          msg.type === 'presence:updated' ||
+          msg.type === 'offer:created' ||
+          msg.type === 'notification:new'
+        ) {
+          refreshBootstrap();
+          if (userRef.current?.adminUnlocked) {
+            fetchAdminDashboard();
+          }
+          if (msg.type === 'notification:new') {
+            const note = msg.data as { title?: string };
+            if (note.title) toast(note.title);
+          }
+        }
+        if (msg.type === 'chat:message') {
+          const payload = msg.data as { userId: string; providerId: number; message: [string, string] };
+          const currentProv = providersRef.current[selectedIndexRef.current];
+          if (
+            userRef.current &&
+            userRef.current.role === 'public' &&
+            payload.userId === userRef.current.id &&
+            currentProv &&
+            payload.providerId === currentProv.id
+          ) {
+            setMsgs((prev) => {
+              const last = prev[prev.length - 1];
+              if (last && last[0] === payload.message[0] && last[1] === payload.message[1]) {
+                return prev;
+              }
+              return [...prev, payload.message];
+            });
+          }
+          if (
+            userRef.current &&
+            userRef.current.role === 'provider' &&
+            selectedCustomerRef.current &&
+            payload.userId === selectedCustomerRef.current.id
+          ) {
+            setMsgs((prev) => {
+              const last = prev[prev.length - 1];
+              if (last && last[0] === payload.message[0] && last[1] === payload.message[1]) {
+                return prev;
+              }
+              return [...prev, payload.message];
+            });
+          }
+        }
+      } catch {
+        // ignore
+      }
+    });
+
+    return () => {
+      socket.disconnect();
+      socketRef.current = null;
+    };
+  }, [refreshBootstrap, fetchAdminDashboard, toast]);
+
+  // Live geolocation watcher: emits "loc" with { lat, lng } on every position update
+  useEffect(() => {
+    if (!user?.locationOn) {
+      setNearbyUsers([]);
+      setLiveCoords(null);
+      return;
+    }
+
+    if (!('geolocation' in navigator)) {
+      setGeoError('Location is unavailable in this browser. Turn on location to see nearby users.');
+      return;
+    }
+
+    const watchId = navigator.geolocation.watchPosition(
+      (pos) => {
+        const lat = pos.coords.latitude;
+        const lng = pos.coords.longitude;
+        setGeoError(null);
+        setLiveCoords({ lat, lng });
+        socketRef.current?.emit('loc', { lat, lng });
+      },
+      (err) => {
+        if (err.code === err.PERMISSION_DENIED) {
+          setGeoError(
+            'Location is switched off or denied. Please turn on location in your browser settings to see nearby users.'
+          );
+        } else {
+          setGeoError(
+            'Waiting for GPS signal. Make sure device location is turned on to see nearby users.'
+          );
+        }
+      },
+      { enableHighAccuracy: true, maximumAge: 5000, timeout: 10000 }
+    );
+
+    return () => {
+      navigator.geolocation.clearWatch(watchId);
+    };
+  }, [user?.locationOn]);
+
+  const activeRole: Role = user ? user.role : 'public';
+  const currentProvider = providers[selectedIndex] || providers[0];
+
+  // When a service provider's subscription is expired, force tab to Wallet or Notifications
+  const providerExpired =
+    activeRole === 'provider' && Boolean(myProviderProfile) && !providerDash.subscribed;
+
+  useEffect(() => {
+    if (providerExpired && tab !== 'wal' && tab !== 'notif') {
+      setTab('wal');
+      setOverlay(null);
+    }
+  }, [providerExpired, tab]);
+
+  const filteredProviders = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return providers.filter(
+      (p) => !q || p.n.toLowerCase().includes(q) || p.t.toLowerCase().includes(q)
+    );
+  }, [providers, query]);
+
+  const followedAlerts = useMemo(() => {
+    if (!followedIds.length) return [];
+    return alerts.filter((a) => followedIds.includes(a.provider_id));
+  }, [alerts, followedIds]);
+
+  const unreadNotifCount = useMemo(
+    () => notifications.filter((n) => !n.is_read).length,
+    [notifications]
+  );
+
+  const userLat = liveCoords?.lat ?? user?.lat ?? NAIROBI_CENTER.lat;
+  const userLng = liveCoords?.lng ?? user?.lng ?? NAIROBI_CENTER.lng;
+
+  const etaMin = currentProvider ? Math.max(1, Math.round(currentProvider.d / 10)) : 5;
+  const baseServicePrice = currentProvider
+    ? (currentProvider.sv[serviceIndex] || currentProvider.sv[0])?.[1] ?? 500
+    : 500;
+  const selectedPrice = currentProvider
+    ? mode === 'incall'
+      ? currentProvider.incallPrice ?? baseServicePrice
+      : currentProvider.outcallPrice ?? baseServicePrice
+    : 500;
+  const selectedServiceName = currentProvider
+    ? (currentProvider.sv[serviceIndex] || currentProvider.sv[0])?.[0] ?? 'Service'
+    : 'Service';
+
+  const resetOrderFlow = useCallback(() => {
+    cancelAnimationFrame(rafRef.current);
+    if (searchTimerRef.current) window.clearTimeout(searchTimerRef.current);
+    setStage('home');
+    setOverlay(null);
+    setMsgs([]);
+    setRouteVisible(false);
+    setRouteCoords([]);
+    setLiveMarker(null);
+    setActiveOrderId(null);
+    setServeProgress(0);
+  }, []);
+
+  const animateProgress = useCallback((ms: number, onTick: (t: number) => void, onDone: () => void) => {
+    const t0 = performance.now();
+    const frame = (now: number) => {
+      const t = Math.min(1, (now - t0) / ms);
+      onTick(t);
+      if (t < 1) {
+        rafRef.current = requestAnimationFrame(frame);
+      } else {
+        onDone();
+      }
+    };
+    rafRef.current = requestAnimationFrame(frame);
+  }, []);
+
+  const beginArrivalPhase = useCallback(
+    async (
+      orderId: string,
+      provider: Provider,
+      chosenMode: 'outcall' | 'incall',
+      svcName: string,
+      tok: string
+    ) => {
+      const uLat = liveCoords?.lat ?? userRef.current?.lat ?? NAIROBI_CENTER.lat;
+      const uLng = liveCoords?.lng ?? userRef.current?.lng ?? NAIROBI_CENTER.lng;
+      const isOutcall = chosenMode === 'outcall';
+      const fromPt = isOutcall ? { lat: provider.lat, lng: provider.lng } : { lat: uLat, lng: uLng };
+      const toPt = isOutcall ? { lat: uLat, lng: uLng } : { lat: provider.lat, lng: provider.lng };
+
+      const coords: [number, number][] = [
+        [fromPt.lng, fromPt.lat],
+        [toPt.lng, toPt.lat],
+      ];
+
+      if (stageRef.current !== 'search') return;
+
+      setRouteCoords(coords);
+      setRouteVisible(true);
+      setStage('arrive');
+      setMsgs([
+        [
+          'p',
+          `Hey, saw you pop up nearby. Free for ${isOutcall ? 'Outcall' : 'Incall'} ${svcName.toLowerCase()}?`,
+        ],
+      ]);
+
+      const totalEta = Math.max(1, Math.round(provider.d / 10));
+      setEtaText(`${totalEta} min`);
+
+      apiFetch(
+        `/api/orders/${orderId}/advance`,
+        { method: 'POST', body: JSON.stringify({ status: 'arriving' }) },
+        tok
+      ).catch(() => {});
+
+      // Precompute cumulative segment distances for smooth MapLibre polyline animation
+      const segLengths: number[] = [];
+      let totalLen = 0;
+      for (let i = 0; i < coords.length - 1; i++) {
+        const len = Math.hypot(coords[i + 1][0] - coords[i][0], coords[i + 1][1] - coords[i][1]);
+        segLengths.push(len);
+        totalLen += len;
+      }
+
+      animateProgress(
+        7000,
+        (t) => {
+          if (totalLen > 0) {
+            const target = totalLen * t;
+            let acc = 0;
+            for (let i = 0; i < segLengths.length; i++) {
+              const sLen = segLengths[i];
+              if (acc + sLen >= target || i === segLengths.length - 1) {
+                const frac = sLen > 0 ? Math.min(1, Math.max(0, (target - acc) / sLen)) : 0;
+                const lng = coords[i][0] + (coords[i + 1][0] - coords[i][0]) * frac;
+                const lat = coords[i][1] + (coords[i + 1][1] - coords[i][1]) * frac;
+                const dLng = coords[i + 1][0] - coords[i][0];
+                const dLat = coords[i + 1][1] - coords[i][1];
+                const angleDeg = (Math.atan2(-dLat, dLng) * 180) / Math.PI;
+                setLiveMarker(isOutcall ? { lat, lng, label: provider.i, angleDeg } : { lat, lng, angleDeg });
+                break;
+              }
+              acc += sLen;
+            }
+          }
+          setEtaText(`${Math.max(0, Math.ceil(totalEta * (1 - t)))} min`);
+        },
+        () => {
+          setStage('serve');
+          setRouteVisible(false);
+          setLiveMarker(
+            isOutcall
+              ? { lat: uLat + 0.00009, lng: uLng + 0.00009, label: provider.i, angleDeg: -35 }
+              : null
+          );
+          apiFetch(
+            `/api/orders/${orderId}/advance`,
+            { method: 'POST', body: JSON.stringify({ status: 'serving' }) },
+            tok
+          ).catch(() => {});
+
+          animateProgress(
+            8000,
+            (t) => {
+              setServeProgress(t * 100);
+            },
+            () => {
+              setStage('done');
+              setRate(5);
+              setTip(0);
+            }
+          );
+        }
+      );
+    },
+    [animateProgress, apiFetch, liveCoords]
+  );
+
+  const handleAuthSubmit = async () => {
+    const cleanUser = username.trim();
+    if (!cleanUser || !password) {
+      toast('Enter a username and password');
+      return;
+    }
+    try {
+      const endpoint = suLogin ? '/api/auth/login' : '/api/auth/register';
+      const data = await apiFetch<{ token: string; user: UserSession }>(endpoint, {
+        method: 'POST',
+        body: JSON.stringify({ username: cleanUser, password, role: suRole }),
+      });
+      setToken(data.token);
+      setUser(data.user);
+      setPn(data.user.name);
+      setTab('home');
+      setPassword('');
+      await refreshBootstrap(data.token);
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Authentication failed');
+    }
+  };
+
+  const handleLogout = async () => {
+    try {
+      if (token) {
+        await apiFetch('/api/auth/logout', { method: 'POST' });
+      }
+    } catch {
+      // ignore
+    }
+    resetOrderFlow();
+    setToken(null);
+    setUser(null);
+    setMyProviderProfile(null);
+    setSelectedCustomer(null);
+    setAdminStatus({ configured: false, unlocked: false });
+    setTab('home');
+    setUsername('');
+    setPassword('');
+    toast('Logged out');
+  };
+
+  const handleToggleLocation = async (enable: boolean) => {
+    if (!user) return;
+    const sendLoc = async (lat?: number, lng?: number) => {
+      try {
+        await apiFetch('/api/location', {
+          method: 'POST',
+          body: JSON.stringify({ enabled: enable, lat, lng }),
+        });
+        if (enable && typeof lat === 'number' && typeof lng === 'number') {
+          setLiveCoords({ lat, lng });
+          socketRef.current?.emit('loc', { lat, lng });
+        } else if (!enable) {
+          setGeoError(null);
+          setLiveCoords(null);
+          setNearbyUsers([]);
+        }
+        await refreshBootstrap();
+        toast(enable ? 'Mobile location is on' : 'Mobile location turned off');
+      } catch (err) {
+        toast(err instanceof Error ? err.message : 'Could not update location');
+      }
+    };
+
+    if (!enable) {
+      await sendLoc();
+      return;
+    }
+
+    if (!('geolocation' in navigator)) {
+      setGeoError('Location is unavailable in this browser. Please enable device location.');
+      await sendLoc();
+      return;
+    }
+
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setGeoError(null);
+        sendLoc(pos.coords.latitude, pos.coords.longitude);
+      },
+      (err) => {
+        if (err.code === err.PERMISSION_DENIED) {
+          setGeoError(
+            'Location is switched off or denied. Please turn on location in your browser settings.'
+          );
+          toast('Turn on location in your browser settings');
+        } else {
+          setGeoError('GPS signal unavailable — using your last known area.');
+          sendLoc();
+        }
+      },
+      { enableHighAccuracy: true, timeout: 6000 }
+    );
+  };
+
+  const handleToggleInvisible = async (nextInv: boolean) => {
+    if (!user) return;
+    try {
+      socketRef.current?.emit('invisible', { invisible: nextInv });
+      await apiFetch('/api/location', {
+        method: 'POST',
+        body: JSON.stringify({ invisible: nextInv }),
+      });
+      await refreshBootstrap();
+      toast(nextInv ? 'Invisible mode on — location hidden' : 'Invisible mode off');
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Could not update visibility');
+    }
+  };
+
+  const handleCycleRole = async () => {
+    try {
+      if (!user || !token) {
+        const guest = await apiFetch<{ token: string; user: UserSession }>('/api/auth/guest', {
+          method: 'POST',
+          body: JSON.stringify({ role: 'provider' }),
+        });
+        setToken(guest.token);
+        setUser(guest.user);
+        setPn(guest.user.name);
+        resetOrderFlow();
+        setTab('home');
+        await refreshBootstrap(guest.token);
+        toast(`Now viewing as ${ROLE_LABELS[guest.user.role]}`);
+        return;
+      }
+
+      const nextRole: Role = user.role === 'public' ? 'provider' : 'public';
+      const res = await apiFetch<{ token: string; user: UserSession }>('/api/auth/role', {
+        method: 'POST',
+        body: JSON.stringify({ role: nextRole }),
+      });
+      setToken(res.token);
+      setUser(res.user);
+      resetOrderFlow();
+      setTab('home');
+      await refreshBootstrap(res.token);
+      toast(`Now viewing as ${ROLE_LABELS[nextRole]}`);
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Could not switch role');
+    }
+  };
+
+  const handleOpenAdminHeader = async () => {
+    try {
+      let activeTok = token;
+      let baseUser = user;
+      if (!baseUser || !activeTok) {
+        const guest = await apiFetch<{ token: string; user: UserSession }>('/api/auth/guest', {
+          method: 'POST',
+          body: JSON.stringify({ role: 'public' }),
+        });
+        setToken(guest.token);
+        setUser(guest.user);
+        activeTok = guest.token;
+        baseUser = guest.user;
+      }
+
+      if (baseUser.role === 'admin') {
+        const res = await apiFetch<{ token: string; user: UserSession }>(
+          '/api/auth/role',
+          { method: 'POST', body: JSON.stringify({ role: 'public' }) },
+          activeTok
+        );
+        setToken(res.token);
+        setUser(res.user);
+        resetOrderFlow();
+        setTab('home');
+        await refreshBootstrap(res.token);
+        toast('Returned to Public view');
+        return;
+      }
+
+      const status = await apiFetch<{ configured: boolean; unlocked: boolean }>(
+        '/api/admin/status',
+        {},
+        activeTok
+      );
+      setAdminStatus({ configured: status.configured, unlocked: status.unlocked });
+      setUser({ ...baseUser, role: 'admin' });
+      resetOrderFlow();
+      setTab('home');
+      if (status.unlocked) {
+        await fetchAdminDashboard(activeTok);
+      }
+      toast('Admin Dashboard');
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Could not open admin dashboard');
+    }
+  };
+
+  const handleAdminUnlock = async () => {
+    if (!adminPasscode.trim()) {
+      toast('Enter admin passcode');
+      return;
+    }
+    try {
+      const endpoint = adminStatus.configured ? '/api/admin/unlock' : '/api/admin/claim';
+      const res = await apiFetch<{ token: string; user: UserSession }>(endpoint, {
+        method: 'POST',
+        body: JSON.stringify({ passcode: adminPasscode.trim() }),
+      });
+      setToken(res.token);
+      setUser(res.user);
+      setAdminStatus({ configured: true, unlocked: true });
+      setAdminPasscode('');
+      await fetchAdminDashboard(res.token);
+      toast(adminStatus.configured ? 'Admin unlocked' : 'Admin passcode saved');
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Failed to unlock admin');
+    }
+  };
+
+  const handlePickProvider = (idx: number) => {
+    if (stage !== 'home' && stage !== 'profile') return;
+    setSelectedIndex(idx);
+    setStage('profile');
+  };
+
+  const handleToggleFollow = async (providerId: number) => {
+    try {
+      await apiFetch(`/api/providers/${providerId}/follow`, { method: 'POST' });
+      await refreshBootstrap();
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Could not update follow');
+    }
+  };
+
+  const handleToggleLike = async (providerId: number) => {
+    try {
+      await apiFetch(`/api/providers/${providerId}/like`, { method: 'POST' });
+      await refreshBootstrap();
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Could not update like');
+    }
+  };
+
+  const handleFlagProvider = async (providerId: number, kind: 'block' | 'report') => {
+    try {
+      await apiFetch(`/api/providers/${providerId}/flag`, {
+        method: 'POST',
+        body: JSON.stringify({ kind }),
+      });
+      toast(kind === 'block' ? 'Blocked' : 'Report sent');
+    } catch {
+      toast(kind === 'block' ? 'Blocked' : 'Report sent');
+    }
+  };
+
+  const handleOpenChat = async () => {
+    if (!currentProvider) return;
+    if (!currentProvider.subscribed) {
+      toast('Provider subscription expired. Chat is unavailable.');
+      return;
+    }
+    setOverlay('chat');
+    try {
+      const data = await apiFetch<{ messages: [string, string][] }>(`/api/chat/${currentProvider.id}`);
+      setMsgs(data.messages);
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Chat unavailable');
+      setOverlay(null);
+    }
+  };
+
+  const handleSendChat = async () => {
+    const clean = msgDraft.trim();
+    if (!clean || !currentProvider) return;
+    setMsgDraft('');
+    setMsgs((prev) => [...prev, ['u', clean]]);
+    try {
+      await apiFetch(`/api/chat/${currentProvider.id}`, {
+        method: 'POST',
+        body: JSON.stringify({ body: clean }),
+      });
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Message failed');
+    }
+  };
+
+  const handleOpenCustomerChat = async (customer: MapCustomer) => {
+    if (!providerDash.subscribed) {
+      toast('Subscription expired. Renew in Wallet to chat.');
+      return;
+    }
+    setSelectedCustomer(customer);
+    setOverlay('cust_chat');
+    try {
+      const data = await apiFetch<{ messages: [string, string][] }>(`/api/provider/chat/${customer.id}`);
+      setMsgs(data.messages);
+    } catch {
+      setMsgs([]);
+    }
+  };
+
+  const handleSendCustomerChat = async () => {
+    const clean = msgDraft.trim();
+    if (!clean || !selectedCustomer) return;
+    setMsgDraft('');
+    setMsgs((prev) => [...prev, ['p', clean]]);
+    try {
+      await apiFetch(`/api/provider/chat/${selectedCustomer.id}`, {
+        method: 'POST',
+        body: JSON.stringify({ body: clean }),
+      });
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Could not send message');
+    }
+  };
+
+  const handleSendServiceOffer = async () => {
+    if (!selectedCustomer || !myProviderProfile) return;
+    const svc = myProviderProfile.sv[offerSvcIdx] || myProviderProfile.sv[0] || [myProviderProfile.t, 500];
+    try {
+      await apiFetch('/api/provider/offer', {
+        method: 'POST',
+        body: JSON.stringify({
+          customerUserId: selectedCustomer.id,
+          serviceName: svc[0],
+          price: svc[1],
+          message: offerDraftMsg.trim(),
+        }),
+      });
+      setOfferDraftMsg('');
+      setOverlay(null);
+      toast(`Offer sent to ${selectedCustomer.name}`);
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Could not send offer');
+    }
+  };
+
+  useEffect(() => {
+    if (overlay === 'chat' || overlay === 'cust_chat') {
+      msgInputRef.current?.focus();
+      if (sheetRef.current) {
+        sheetRef.current.scrollTop = sheetRef.current.scrollHeight;
+      }
+    }
+  }, [overlay, msgs.length]);
+
+  const handleRequestOrder = async () => {
+    if (!currentProvider || !token) return;
+    setStage('search');
+    try {
+      const res = await apiFetch<{ order: { id: string } }>('/api/orders', {
+        method: 'POST',
+        body: JSON.stringify({
+          providerId: currentProvider.id,
+          serviceIndex,
+          mode,
+          pay,
+        }),
+      });
+      setActiveOrderId(res.order.id);
+      const chosenProvider = currentProvider;
+      const chosenMode = mode;
+      const chosenSvc = selectedServiceName;
+      const activeTok = token;
+
+      searchTimerRef.current = window.setTimeout(() => {
+        if (stageRef.current !== 'search') return;
+        beginArrivalPhase(res.order.id, chosenProvider, chosenMode, chosenSvc, activeTok);
+      }, 2600);
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Could not place order');
+      setStage('order');
+    }
+  };
+
+  const handleCancelOrEndOrder = async () => {
+    if (activeOrderId) {
+      apiFetch(`/api/orders/${activeOrderId}/advance`, {
+        method: 'POST',
+        body: JSON.stringify({ status: 'cancelled' }),
+      }).catch(() => {});
+    }
+    resetOrderFlow();
+  };
+
+  const handleSaveJob = async () => {
+    if (activeOrderId) {
+      try {
+        await apiFetch(`/api/orders/${activeOrderId}/complete`, {
+          method: 'POST',
+          body: JSON.stringify({ rate, tip }),
+        });
+        await refreshBootstrap();
+      } catch (err) {
+        toast(err instanceof Error ? err.message : 'Could not save order');
+      }
+    }
+    resetOrderFlow();
+    toast('Saved to Activity');
+  };
+
+  const handleAddSetupPhoto = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || []);
+    e.target.value = '';
+    if (!files.length) return;
+    const remainingSlots = 4 - setupPhotos.length;
+    if (remainingSlots <= 0) {
+      toast('Maximum 4 photos allowed');
+      return;
+    }
+    const chosen = files.slice(0, remainingSlots);
+    try {
+      const compressed = await Promise.all(
+        chosen.map(async (file) => ({
+          dataUrl: await compressImageToDataUrl(file),
+          caption: ps.trim() || 'Work sample',
+        }))
+      );
+      setSetupPhotos((prev) => [...prev, ...compressed].slice(0, 4));
+      toast(`Added ${compressed.length} photo(s)`);
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Could not load photo');
+    }
+  };
+
+  const handleRemoveSetupPhoto = (idx: number) => {
+    setSetupPhotos((prev) => prev.filter((_, i) => i !== idx));
+  };
+
+  const handleSaveProfile = async () => {
+    if (!pn.trim()) {
+      toast('Enter your name');
+      return;
+    }
+    if (!about.trim()) {
+      toast('Write a short About description (max 280 chars)');
+      return;
+    }
+    if (!city.trim()) {
+      toast('Enter your City/Town');
+      return;
+    }
+    if (!ps.trim()) {
+      toast('Enter the service offered');
+      return;
+    }
+    if ((pm === 'Incall' || pm === 'Both') && (!incallPrice.trim() || Number(incallPrice) < 50)) {
+      toast('Enter your custom Incall price (KES 50+)');
+      return;
+    }
+    if ((pm === 'Outcall' || pm === 'Both') && (!outcallPrice.trim() || Number(outcallPrice) < 50)) {
+      toast('Enter your custom Outcall price (KES 50+)');
+      return;
+    }
+    if (setupPhotos.length < 1 || setupPhotos.length > 4) {
+      toast('Upload between 1 and 4 photos before continuing to Wallet');
+      return;
+    }
+
+    try {
+      await apiFetch('/api/providers/profile', {
+        method: 'POST',
+        body: JSON.stringify({
+          name: pn.trim(),
+          about: about.trim().slice(0, 280),
+          gender,
+          sexualOrientation,
+          county,
+          city: city.trim(),
+          servicesText: ps.trim(),
+          serviceMode: pm,
+          incallPrice: pm === 'Incall' || pm === 'Both' ? Number(incallPrice) : null,
+          outcallPrice: pm === 'Outcall' || pm === 'Both' ? Number(outcallPrice) : null,
+          phone: ph,
+          contactPref: pc,
+          photos: setupPhotos,
+        }),
+      });
+      setSetupPhotos([]);
+      await refreshBootstrap();
+      setTab('wal');
+      toast('Profile & photos saved. Deposit & subscribe in Wallet.');
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Could not save profile');
+    }
+  };
+
+  const handleUploadPhotoFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const dataUrl = await compressImageToDataUrl(file);
+      await apiFetch('/api/providers/photos', {
+        method: 'POST',
+        body: JSON.stringify({ dataUrl, caption: myProviderProfile?.t || 'Work sample' }),
+      });
+      await refreshBootstrap();
+      toast('Photo uploaded');
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Could not upload photo');
+    }
+  };
+
+  const handleDeletePhoto = async (photoId: number) => {
+    try {
+      await apiFetch(`/api/providers/photos/${photoId}`, { method: 'DELETE' });
+      await refreshBootstrap();
+      toast('Photo removed');
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Could not remove photo');
+    }
+  };
+
+  const handleToggleLive = async () => {
+    const nextLive = !providerDash.live;
+    try {
+      await apiFetch('/api/providers/live', {
+        method: 'POST',
+        body: JSON.stringify({ live: nextLive }),
+      });
+      await refreshBootstrap();
+      toast(nextLive ? 'You are now live' : 'You are offline');
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Could not update status');
+    }
+  };
+
+  const handleAcceptRequest = async (reqItem: PendingRequest) => {
+    try {
+      await apiFetch(`/api/orders/${reqItem.id}/accept`, { method: 'POST' });
+      await refreshBootstrap();
+      toast(`Accepted ${reqItem.n}`);
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Could not accept request');
+    }
+  };
+
+  const handleFinishDeposit = async () => {
+    const cleanCode = mpesaCode.trim().toUpperCase();
+    const cleanAmt = Math.round(Number(depositAmount) || 0);
+    if (cleanCode.length < 6) {
+      toast('Enter the full M-Pesa code');
+      return;
+    }
+    if (cleanAmt < 50) {
+      toast('Enter the amount paid (at least KES 50)');
+      return;
+    }
+    try {
+      await apiFetch('/api/wallet/topup', {
+        method: 'POST',
+        body: JSON.stringify({
+          code: cleanCode,
+          amount: cleanAmt,
+          target: activeRole === 'provider' ? 'provider' : 'public_coins',
+        }),
+      });
+      setMpesaCode('');
+      setDepositAmount('250');
+      setDepositModalOpen(false);
+      await refreshBootstrap();
+      toast('Deposit sent to admin for approval');
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Could not submit deposit');
+    }
+  };
+
+  const handleSendReward = async () => {
+    if (!currentProvider || !user) return;
+    const myCoins = Number(user.coinBalance || 0);
+    const amount = Math.floor(Number(rewardCoins) || 0);
+    if (myCoins <= 0) {
+      toast('You have 0 Coins. Deposit via M-Pesa in your Wallet first.');
+      return;
+    }
+    if (amount < 1) {
+      toast('Select a coin amount to reward');
+      return;
+    }
+    if (amount > myCoins) {
+      toast(`You only have ${myCoins} Coins in your wallet`);
+      return;
+    }
+    try {
+      await apiFetch('/api/rewards', {
+        method: 'POST',
+        body: JSON.stringify({
+          providerId: currentProvider.id,
+          coins: amount,
+          message: rewardMessage.trim(),
+        }),
+      });
+      setRewardMessage('');
+      setOverlay(null);
+      await refreshBootstrap();
+      toast(`Sent ${amount} Coins to ${currentProvider.n}`);
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Could not send reward');
+    }
+  };
+
+  const handleWithdrawCash = async () => {
+    const amt = Math.floor(Number(withdrawAmount) || 0);
+    const phone = withdrawPhone.trim() || myProviderProfile?.ph || '';
+    if (amt < 50) {
+      toast('Minimum cash withdrawal is KES 50 (50 Coins)');
+      return;
+    }
+    if (phone.replace(/\D/g, '').length < 9) {
+      toast('Enter a valid M-Pesa phone number');
+      return;
+    }
+    try {
+      await apiFetch('/api/wallet/withdraw', {
+        method: 'POST',
+        body: JSON.stringify({ amount: amt, phone }),
+      });
+      setWithdrawModalOpen(false);
+      await refreshBootstrap();
+      toast(`Cash withdrawal of KES ${amt} requested`);
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Could not request withdrawal');
+    }
+  };
+
+  const handleCompleteWithdrawal = async (wdId: number) => {
+    try {
+      await apiFetch(`/api/admin/withdrawals/${wdId}/complete`, { method: 'POST' });
+      await fetchAdminDashboard();
+      await refreshBootstrap();
+      toast('Withdrawal marked paid');
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Could not complete withdrawal');
+    }
+  };
+
+  const handleToggleBlacklistProvider = async (providerId: number, blacklisted: boolean) => {
+    try {
+      await apiFetch(`/api/admin/providers/${providerId}/blacklist`, {
+        method: 'POST',
+        body: JSON.stringify({ blacklisted }),
+      });
+      await fetchAdminDashboard();
+      await refreshBootstrap();
+      toast(blacklisted ? 'Provider blacklisted & hidden from public' : 'Provider removed from blacklist');
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Could not update blacklist status');
+    }
+  };
+
+  const handleSubscribe = async () => {
+    try {
+      await apiFetch('/api/wallet/subscribe', { method: 'POST' });
+      await refreshBootstrap();
+      toast('Subscription active!');
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Could not activate subscription');
+    }
+  };
+
+  const handleMarkNotificationsRead = async () => {
+    try {
+      await apiFetch('/api/notifications/read', { method: 'POST' });
+      await refreshBootstrap();
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleResolveDeposit = async (depId: number, approve: boolean) => {
+    try {
+      await apiFetch(`/api/admin/deposits/${depId}/resolve`, {
+        method: 'POST',
+        body: JSON.stringify({ approve }),
+      });
+      await fetchAdminDashboard();
+      await refreshBootstrap();
+      toast(approve ? 'Approved & wallet credited' : 'Declined');
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Action failed');
+    }
+  };
+
+  const handleExpireProvider = async (providerId: number) => {
+    try {
+      await apiFetch(`/api/admin/providers/${providerId}/expire`, { method: 'POST' });
+      await fetchAdminDashboard();
+      await refreshBootstrap();
+      toast('Subscription marked expired');
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Could not expire subscription');
+    }
+  };
+
+  const handleCloseFiscalYear = async () => {
+    try {
+      const res = await apiFetch<{ ok: boolean; closedYear: number; banking: BankingSummary }>(
+        '/api/admin/banking/close-year',
+        { method: 'POST' }
+      );
+      if (res.banking) {
+        setAdminBanking(res.banking);
+      }
+      await fetchAdminDashboard();
+      toast(`Archived ${res.closedYear}. Started ${res.banking.activeYear}.`);
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Could not close fiscal year');
+    }
+  };
+
+  const navTabs: [Tab, string][] = !user
+    ? []
+    : activeRole === 'public'
+      ? [
+          ['home', 'Nearby'],
+          ['act', 'Activity'],
+          ['wal', `Wallet (${user.coinBalance ?? 0})`],
+          ['al', 'Alerts'],
+        ]
+      : activeRole === 'provider'
+        ? !myProviderProfile
+          ? []
+          : providerExpired
+            ? [
+                ['wal', 'Wallet'],
+                ['notif', unreadNotifCount ? `Alerts (${unreadNotifCount})` : 'Alerts'],
+              ]
+            : [
+                ['home', 'Home'],
+                ['wal', 'Wallet'],
+                ['notif', unreadNotifCount ? `Alerts (${unreadNotifCount})` : 'Alerts'],
+              ]
+        : [['home', 'Admin']];
+
+  const alertCount = followedAlerts.length + incomingOffers.length;
+  const providerFirstName = ((myProviderProfile && myProviderProfile.n) || (user && user.name) || 'Friend')
+    .split(' ')[0]
+    .toUpperCase();
+
+  return (
+    <div id="app">
+      <div id="map">
+        <LyftMap
+          activeRole={activeRole}
+          tab={tab}
+          stage={stage}
+          mode={mode}
+          userLat={userLat}
+          userLng={userLng}
+          locationOn={Boolean(user?.locationOn)}
+          invisible={Boolean(user?.invisible)}
+          providerSubscribed={providerDash.subscribed}
+          providers={providers}
+          nearbyUsers={nearbyUsers}
+          nearbyCustomers={nearbyCustomers}
+          selectedCustomerId={selectedCustomer?.id ?? null}
+          onPickCustomer={(c) => {
+            setSelectedCustomer(c);
+            setOverlay(null);
+          }}
+          selectedIndex={selectedIndex}
+          query={query}
+          providerRequests={providerDash.requests}
+          onPickProvider={handlePickProvider}
+          liveMarker={liveMarker}
+          routeCoords={routeCoords}
+          routeVisible={routeVisible}
+          etaText={etaText}
+        />
+
+        <div className="top">
+          <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
+            <div className="pill tiktok-logo-pill" aria-label="PopApp">
+              <svg
+                className="tiktok-logo-icon"
+                width="23"
+                height="23"
+                viewBox="0 0 24 24"
+                fill="none"
+                aria-hidden="true"
+              >
+                <g transform="translate(-1.2 -1.1)">
+                  <path
+                    d="M16.6 5.82s.51.5 0 0A4.278 4.278 0 0 1 15.54 3h-3.09v12.4a2.592 2.592 0 0 1-2.59 2.5c-1.42 0-2.6-1.16-2.6-2.6 0-1.72 1.66-3.01 3.37-2.48V9.66c-3.45-.46-6.47 2.22-6.47 5.64 0 3.33 2.76 5.7 5.69 5.7 3.14 0 5.69-2.55 5.69-5.7V9.01a7.35 7.35 0 0 0 4.3 1.38V7.3s-1.88.09-3.24-1.48z"
+                    fill="#25F4EE"
+                  />
+                </g>
+                <g transform="translate(1.2 1.1)">
+                  <path
+                    d="M16.6 5.82s.51.5 0 0A4.278 4.278 0 0 1 15.54 3h-3.09v12.4a2.592 2.592 0 0 1-2.59 2.5c-1.42 0-2.6-1.16-2.6-2.6 0-1.72 1.66-3.01 3.37-2.48V9.66c-3.45-.46-6.47 2.22-6.47 5.64 0 3.33 2.76 5.7 5.69 5.7 3.14 0 5.69-2.55 5.69-5.7V9.01a7.35 7.35 0 0 0 4.3 1.38V7.3s-1.88.09-3.24-1.48z"
+                    fill="#FE2C55"
+                  />
+                </g>
+                <path
+                  d="M16.6 5.82s.51.5 0 0A4.278 4.278 0 0 1 15.54 3h-3.09v12.4a2.592 2.592 0 0 1-2.59 2.5c-1.42 0-2.6-1.16-2.6-2.6 0-1.72 1.66-3.01 3.37-2.48V9.66c-3.45-.46-6.47 2.22-6.47 5.64 0 3.33 2.76 5.7 5.69 5.7 3.14 0 5.69-2.55 5.69-5.7V9.01a7.35 7.35 0 0 0 4.3 1.38V7.3s-1.88.09-3.24-1.48z"
+                  fill="#FFFFFF"
+                />
+              </svg>
+              <span className="tiktok-wordmark">
+                Pop<b>App</b>
+              </span>
+            </div>
+            {user && (
+              <button
+                className="pill"
+                onClick={handleLogout}
+                style={{ fontSize: '11px', padding: '5px 9px', color: 'var(--mut)' }}
+                aria-label="Log out"
+              >
+                Log out
+              </button>
+            )}
+          </div>
+          <div style={{ display: 'flex', gap: '6px' }}>
+            {user && activeRole === 'public' && (
+              <button
+                className="pill"
+                id="bell"
+                onClick={() => {
+                  setTab('al');
+                  setOverlay(null);
+                }}
+                aria-label="Notifications"
+              >
+                🔔
+                {alertCount > 0 && (
+                  <span className="badge" id="bb">
+                    {alertCount}
+                  </span>
+                )}
+              </button>
+            )}
+            <button
+              className="pill"
+              id="admin-btn"
+              onClick={handleOpenAdminHeader}
+              style={
+                activeRole === 'admin'
+                  ? { background: 'var(--acc)', color: 'var(--onacc)' }
+                  : { color: 'var(--acc)' }
+              }
+              aria-label="Admin dashboard"
+            >
+              Admin
+            </button>
+            <button className="pill" id="role" onClick={handleCycleRole}>
+              {user
+                ? activeRole === 'admin'
+                  ? 'Public'
+                  : ROLE_LABELS[activeRole]
+                : 'Sign up'}
+            </button>
+          </div>
+        </div>
+
+        <div id="toast" className={toastOn ? 'on' : ''}>
+          {toastMsg}
+        </div>
+      </div>
+
+      <div id="sheet" ref={sheetRef}>
+        <div className="grab" />
+
+        {!user && (
+          <>
+            <h1>
+              Pop<span style={{ color: 'var(--acc)' }}>App</span>
+            </h1>
+            <div className="mut">Find a service near you, or offer yours.</div>
+            <div className="seg">
+              <button
+                className={suRole === 'public' ? 'on' : ''}
+                onClick={() => setSuRole('public')}
+              >
+                I need a service
+              </button>
+              <button
+                className={suRole === 'provider' ? 'on' : ''}
+                onClick={() => setSuRole('provider')}
+              >
+                I offer a service
+              </button>
+            </div>
+            <input
+              id="un"
+              className="pop-input"
+              placeholder="Username"
+              autoComplete="username"
+              value={username}
+              onChange={(e) => setUsername(e.target.value)}
+            />
+            <input
+              id="pw"
+              className="pop-input"
+              type="password"
+              placeholder="Password"
+              autoComplete="current-password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') handleAuthSubmit();
+              }}
+            />
+            <button className="btn" onClick={handleAuthSubmit}>
+              {suLogin ? 'Log in' : 'Create account'}
+            </button>
+            <div className="mut" style={{ textAlign: 'center', marginTop: '10px' }}>
+              {suLogin ? 'New here?' : 'Already have an account?'}{' '}
+              <button
+                className="chip"
+                style={{ border: 0, color: 'var(--acc)', padding: '4px' }}
+                onClick={() => setSuLogin(!suLogin)}
+              >
+                {suLogin ? 'Create account' : 'Log in'}
+              </button>
+            </div>
+          </>
+        )}
+
+        {user && activeRole === 'public' && tab === 'act' && (
+          <>
+            <h1>Activity</h1>
+            {activity.length ? (
+              activity.map((t) => (
+                <div className="row" key={t.id}>
+                  <div className="av">{t.i}</div>
+                  <div className="grow">
+                    <b>{t.p}</b>
+                    <div className="mut">
+                      {new Date(t.d).toLocaleDateString()} · {t.s} · {'★'.repeat(t.r)}
+                    </div>
+                  </div>
+                  <b>KES {t.f}</b>
+                </div>
+              ))
+            ) : (
+              <p className="mut">No orders yet. Pick someone nearby and order a service.</p>
+            )}
+          </>
+        )}
+
+        {user && activeRole === 'public' && tab === 'wal' && (
+          <>
+            <h1>My Coin Wallet</h1>
+            <div className="card">
+              <div className="mut">Private coin balance (1 Coin = KES 1)</div>
+              <div className="big" style={{ fontSize: '30px' }}>
+                🪙 {user.coinBalance ?? 0} Coins
+              </div>
+              <div className="mut" style={{ marginTop: '4px' }}>
+                Deposit via M-Pesa for admin approval, then reward service providers with coins.
+              </div>
+            </div>
+            <button
+              className="btn"
+              onClick={() => {
+                setDepositAmount('100');
+                setDepositModalOpen(true);
+              }}
+            >
+              Deposit Coins (M-Pesa)
+            </button>
+
+            {myCoinTransfers.length > 0 && (
+              <>
+                <h2 style={{ marginTop: '14px' }}>Rewards sent</h2>
+                {myCoinTransfers.map((ct) => (
+                  <div className="row" key={ct.id}>
+                    <div className="grow">
+                      <b>Rewarded {ct.toProviderName}</b>
+                      <div className="mut">
+                        {ct.message ? `${ct.message} · ` : ''}
+                        {new Date(ct.createdAt).toLocaleString()}
+                      </div>
+                    </div>
+                    <b style={{ color: 'var(--acc)' }}>-{ct.coins} Coins</b>
+                  </div>
+                ))}
+              </>
+            )}
+
+            {myDeposits.length > 0 && (
+              <>
+                <h2 style={{ marginTop: '14px' }}>Deposit history</h2>
+                {myDeposits.map((dep) => (
+                  <div className="row" key={dep.id}>
+                    <div className="grow">
+                      <b>{dep.c}</b>
+                      <div className="mut">{dep.t}</div>
+                    </div>
+                    <div style={{ textAlign: 'right' }}>
+                      <b>{dep.amount} Coins (KES {dep.amount})</b>
+                      <div
+                        className="mut"
+                        style={{
+                          color:
+                            dep.status === 'approved'
+                              ? 'var(--ok)'
+                              : dep.status === 'rejected'
+                                ? 'var(--warn)'
+                                : 'var(--mut)',
+                        }}
+                      >
+                        {dep.status}
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </>
+            )}
+          </>
+        )}
+
+        {user && activeRole === 'public' && tab === 'al' && (
+          <>
+            <h1>Notifications</h1>
+            <div className="mut">Service offers and updates from providers you follow</div>
+            {incomingOffers.map((off) => (
+              <div className="row" key={off.id}>
+                <div className="av">{off.provider_initials}</div>
+                <div className="grow">
+                  <b>
+                    {off.provider_name} offered {off.service_name}
+                  </b>
+                  <div className="mut">{off.message}</div>
+                </div>
+                <b>KES {off.price}</b>
+              </div>
+            ))}
+            {followedAlerts.length ? (
+              followedAlerts.map((a) => (
+                <div className="row" key={a.id}>
+                  <div className="av">{a.provider_initials}</div>
+                  <div className="grow">
+                    <b>{a.provider_name}</b> {a.message}
+                    <div className="mut">{a.time_label}</div>
+                  </div>
+                </div>
+              ))
+            ) : incomingOffers.length === 0 ? (
+              <p className="mut" style={{ marginTop: '12px' }}>
+                Follow a service provider to hear when they add photos, add services or go live.
+              </p>
+            ) : null}
+          </>
+        )}
+
+        {user && activeRole === 'public' && tab === 'home' && overlay === 'chat' && currentProvider && (
+          <>
+            <div className="row" style={{ border: 0 }}>
+              <button className="chip" onClick={() => setOverlay(null)}>
+                ‹
+              </button>
+              <div className="av">{currentProvider.i}</div>
+              <div>
+                <b>{currentProvider.n}</b>
+                <div style={{ fontSize: '12px', color: 'var(--ok)' }}>
+                  {currentProvider.d} m away
+                </div>
+              </div>
+            </div>
+            {!currentProvider.subscribed ? (
+              <div className="card" style={{ marginTop: '10px', color: 'var(--warn)' }}>
+                This provider&apos;s subscription expired. Chat is unavailable until they renew.
+              </div>
+            ) : (
+              <>
+                <div style={{ display: 'flex', flexDirection: 'column' }}>
+                  {msgs.map((m, idx) => (
+                    <div key={idx} className={`bub${m[0] === 'u' ? ' me' : ''}`}>
+                      {m[1]}
+                    </div>
+                  ))}
+                </div>
+                <div style={{ display: 'flex', gap: '10px' }}>
+                  <input
+                    ref={msgInputRef}
+                    id="msg"
+                    className="pop-input"
+                    placeholder="Message"
+                    value={msgDraft}
+                    onChange={(e) => setMsgDraft(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') handleSendChat();
+                    }}
+                  />
+                  <button
+                    className="btn"
+                    style={{ width: '52px', marginTop: '10px', fontSize: '20px' }}
+                    aria-label="Send"
+                    onClick={handleSendChat}
+                  >
+                    ↑
+                  </button>
+                </div>
+              </>
+            )}
+          </>
+        )}
+
+        {user && activeRole === 'public' && tab === 'home' && overlay === 'contact' && currentProvider && (
+          <>
+            {!currentProvider.subscribed ? (
+              <>
+                <div className="mut">Contact locked</div>
+                <p className="mut" style={{ color: 'var(--warn)', marginTop: '8px' }}>
+                  Provider subscription expired. Phone number, call, and WhatsApp are hidden until
+                  they renew.
+                </p>
+                <button
+                  className="btn ghost"
+                  style={{ border: 0, color: 'var(--mut)' }}
+                  onClick={() => setOverlay(null)}
+                >
+                  Close
+                </button>
+              </>
+            ) : (
+              <>
+                <div className="mut">{currentProvider.n}&apos;s number</div>
+                <div style={{ fontSize: '28px', fontWeight: 700, margin: '6px 0' }}>
+                  {currentProvider.ph}
+                </div>
+                <button
+                  className="btn"
+                  onClick={() => toast(`Calling ${currentProvider.n.split(' ')[0]}…`)}
+                >
+                  Call now
+                </button>
+                <button className="btn ghost" onClick={() => toast('Opening WhatsApp…')}>
+                  WhatsApp
+                </button>
+                <button
+                  className="btn ghost"
+                  style={{ border: 0, color: 'var(--mut)' }}
+                  onClick={() => setOverlay(null)}
+                >
+                  Close
+                </button>
+              </>
+            )}
+          </>
+        )}
+
+        {user && activeRole === 'public' && tab === 'home' && overlay === 'reward' && currentProvider && (
+          <>
+            <div className="row" style={{ border: 0, padding: 0 }}>
+              <button className="chip" onClick={() => setOverlay(null)}>
+                ‹
+              </button>
+              <div className="av">{currentProvider.i}</div>
+              <div className="grow">
+                <b>Reward {currentProvider.n}</b>
+                <div className="mut">1 Coin = KES 1 · Instant credit to provider</div>
+              </div>
+            </div>
+
+            <div className="card" style={{ marginTop: '10px' }}>
+              <div className="mut">Your private coin wallet</div>
+              <div className="big" style={{ fontSize: '24px' }}>
+                🪙 {user.coinBalance ?? 0} Coins
+              </div>
+            </div>
+
+            {(user.coinBalance ?? 0) <= 0 ? (
+              <div className="card" style={{ marginTop: '10px', border: '1px solid var(--warn)' }}>
+                <b style={{ color: 'var(--warn)' }}>No coins in your wallet</b>
+                <div className="mut" style={{ marginTop: '4px' }}>
+                  You cannot reward a service provider without coins. Deposit money via M-Pesa in
+                  your Wallet and wait for admin approval.
+                </div>
+                <button
+                  className="btn sm"
+                  style={{ marginTop: '10px' }}
+                  onClick={() => {
+                    setOverlay(null);
+                    setStage('home');
+                    setTab('wal');
+                  }}
+                >
+                  Go to Wallet &amp; Deposit
+                </button>
+              </div>
+            ) : (
+              <>
+                <div className="mut" style={{ marginTop: '10px' }}>
+                  Click a coin amount to reward:
+                </div>
+                <div className="chips">
+                  {[10, 20, 50, 100, 250, 500].map((amt) => {
+                    const disabled = amt > (user.coinBalance ?? 0);
+                    return (
+                      <button
+                        key={amt}
+                        type="button"
+                        disabled={disabled}
+                        className={`chip${Number(rewardCoins) === amt ? ' on' : ''}`}
+                        style={disabled ? { opacity: 0.4, cursor: 'not-allowed' } : undefined}
+                        onClick={() => setRewardCoins(String(amt))}
+                      >
+                        🪙 {amt}
+                      </button>
+                    );
+                  })}
+                </div>
+                <input
+                  className="pop-input"
+                  type="number"
+                  inputMode="numeric"
+                  placeholder="Custom coin amount"
+                  value={rewardCoins}
+                  onChange={(e) => setRewardCoins(e.target.value)}
+                />
+                <input
+                  className="pop-input"
+                  placeholder="Optional gift note"
+                  value={rewardMessage}
+                  onChange={(e) => setRewardMessage(e.target.value)}
+                />
+                <button
+                  className="btn"
+                  disabled={
+                    !Number(rewardCoins) ||
+                    Number(rewardCoins) < 1 ||
+                    Number(rewardCoins) > (user.coinBalance ?? 0)
+                  }
+                  style={
+                    !Number(rewardCoins) ||
+                    Number(rewardCoins) < 1 ||
+                    Number(rewardCoins) > (user.coinBalance ?? 0)
+                      ? { opacity: 0.5 }
+                      : undefined
+                  }
+                  onClick={handleSendReward}
+                >
+                  Send {Math.max(0, Math.floor(Number(rewardCoins) || 0))} Coins
+                </button>
+              </>
+            )}
+          </>
+        )}
+
+        {user && activeRole === 'public' && tab === 'home' && !overlay && stage === 'home' && (
+          <>
+            <div className="row" style={{ border: 0, padding: 0 }}>
+              <div className="grow">
+                <h1>Nearby</h1>
+                <div className="mut">Service providers within 100 m</div>
+              </div>
+              <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                <button
+                  className={`chip${user.invisible ? ' on' : ''}`}
+                  onClick={() => handleToggleInvisible(!user.invisible)}
+                  title="Hide your location from others"
+                >
+                  {user.invisible ? '🕵️ Invisible On' : '🕵️ Invisible'}
+                </button>
+                <button
+                  className={`chip${user.locationOn ? ' on' : ''}`}
+                  onClick={() => handleToggleLocation(!user.locationOn)}
+                >
+                  {user.locationOn ? '📍 Location On' : '📍 Location Off'}
+                </button>
+              </div>
+            </div>
+
+            {geoError && (
+              <div className="card" style={{ marginTop: '10px', border: '1px solid var(--warn)' }}>
+                <b style={{ color: 'var(--warn)' }}>Location needed</b>
+                <div className="mut" style={{ marginTop: '4px' }}>
+                  {geoError}
+                </div>
+              </div>
+            )}
+
+            {user.invisible && (
+              <div className="mut" style={{ marginTop: '6px', color: 'var(--ok)' }}>
+                Invisible mode is on — your location is not stored or shown to others.
+              </div>
+            )}
+
+            {!user.locationOn ? (
+              <div className="card" style={{ marginTop: '12px' }}>
+                <b>Turn on mobile location</b>
+                <p className="mut" style={{ margin: '6px 0 0' }}>
+                  Enable mobile location so nearby service providers can see you and you can see
+                  their services, prices, and photos.
+                </p>
+                <button className="btn" onClick={() => handleToggleLocation(true)}>
+                  Turn on mobile location
+                </button>
+              </div>
+            ) : (
+              <>
+                <input
+                  className="pop-input"
+                  placeholder="Search a service, e.g. barber"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                />
+                <div id="pl" style={{ marginTop: '6px' }}>
+                  {filteredProviders.length ? (
+                    filteredProviders.map((p) => {
+                      const idx = providers.findIndex((x) => x.id === p.id);
+                      return (
+                        <button key={p.id} className="row" onClick={() => handlePickProvider(idx)}>
+                          <div className="av">{p.i}</div>
+                          <div className="grow">
+                            <b>{p.n}</b>
+                            <div className="mut">
+                              {p.t} · {p.d} m away · {p.photoCount} photos
+                            </div>
+                          </div>
+                          <div style={{ textAlign: 'right' }}>
+                            <div className="price">KES {p.sv[0]?.[1] ?? 500}</div>
+                            <div
+                              className="mut"
+                              style={{ color: p.subscribed && p.live ? 'var(--ok)' : 'var(--warn)' }}
+                            >
+                              {!p.subscribed ? 'Expired' : p.live ? 'Live' : 'Offline'}
+                            </div>
+                          </div>
+                        </button>
+                      );
+                    })
+                  ) : (
+                    <p className="mut">No one matches. Try another service.</p>
+                  )}
+                </div>
+              </>
+            )}
+          </>
+        )}
+
+        {user &&
+          activeRole === 'public' &&
+          tab === 'home' &&
+          !overlay &&
+          stage === 'profile' &&
+          currentProvider && (
+            <>
+              <button className="chip" onClick={() => setStage('home')}>
+                ‹ Back
+              </button>
+              <div style={{ textAlign: 'center' }}>
+                <div className="av big">{currentProvider.i}</div>
+                <h1>{currentProvider.n}</h1>
+                <div className="mut">
+                  {currentProvider.t} · {currentProvider.d} m away ·{' '}
+                  {!currentProvider.subscribed
+                    ? 'Subscription expired'
+                    : currentProvider.live
+                      ? 'Live now'
+                      : 'Offline'}
+                </div>
+                <div className="mut" style={{ marginTop: '4px' }}>
+                  {[
+                    currentProvider.gender,
+                    currentProvider.sexualOrientation,
+                    currentProvider.city && currentProvider.county
+                      ? `${currentProvider.city}, ${currentProvider.county}`
+                      : currentProvider.location,
+                    currentProvider.serviceMode,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </div>
+                <p style={{ margin: '8px auto', maxWidth: '300px', lineHeight: 1.5 }}>
+                  {currentProvider.about || currentProvider.bio}
+                </p>
+              </div>
+
+              {currentProvider.photos.length > 0 && (
+                <div style={{ marginTop: '8px' }}>
+                  <div className="mut">Photos ({currentProvider.photos.length})</div>
+                  <div className="photo-grid">
+                    {currentProvider.photos.map((phItem) => (
+                      <div className="photo-tile" key={phItem.id}>
+                        <img src={phItem.url} alt={phItem.caption || currentProvider.t} />
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div className="grid">
+                <div className="card">
+                  <div className="big">{currentProvider.f}</div>
+                  <div className="mut">Followers</div>
+                </div>
+                <div className="card">
+                  <div className="big">♥ {currentProvider.l}</div>
+                  <div className="mut">Likes</div>
+                </div>
+              </div>
+              <div className="grid">
+                <button
+                  className="btn ghost sm"
+                  style={
+                    followedIds.includes(currentProvider.id)
+                      ? { background: 'var(--acc)', color: 'var(--onacc)' }
+                      : { color: 'var(--acc)', borderColor: 'var(--acc)' }
+                  }
+                  onClick={() => handleToggleFollow(currentProvider.id)}
+                >
+                  {followedIds.includes(currentProvider.id) ? 'Following' : '+ Follow'}
+                </button>
+                <button
+                  className="btn ghost sm"
+                  onClick={() => handleToggleLike(currentProvider.id)}
+                >
+                  {likedIds.includes(currentProvider.id) ? 'Liked' : 'Like'}
+                </button>
+              </div>
+
+              <div className="card" style={{ marginTop: '10px' }}>
+                <div className="mut" style={{ marginBottom: '4px' }}>
+                  Services &amp; prices (pay provider directly)
+                </div>
+                {(currentProvider.outcallPrice || currentProvider.incallPrice) && (
+                  <div
+                    style={{
+                      display: 'flex',
+                      gap: '12px',
+                      padding: '4px 0 6px',
+                      borderBottom: '1px solid var(--line)',
+                      marginBottom: '4px',
+                      fontSize: '13px',
+                    }}
+                  >
+                    {(currentProvider.serviceMode === 'Outcall' ||
+                      currentProvider.serviceMode === 'Both') &&
+                      currentProvider.outcallPrice && (
+                        <span>
+                          Outcall: <b>KES {currentProvider.outcallPrice}</b>
+                        </span>
+                      )}
+                    {(currentProvider.serviceMode === 'Incall' ||
+                      currentProvider.serviceMode === 'Both') &&
+                      currentProvider.incallPrice && (
+                        <span>
+                          Incall: <b>KES {currentProvider.incallPrice}</b>
+                        </span>
+                      )}
+                  </div>
+                )}
+                {currentProvider.sv.map((sItem) => (
+                  <div
+                    key={sItem[0]}
+                    style={{ display: 'flex', justifyContent: 'space-between', padding: '4px 0' }}
+                  >
+                    <span>{sItem[0]}</span>
+                    <b>KES {sItem[1]}</b>
+                  </div>
+                ))}
+              </div>
+
+              {!currentProvider.subscribed ? (
+                <div
+                  className="card"
+                  style={{ marginTop: '10px', color: 'var(--warn)', textAlign: 'center' }}
+                >
+                  Subscription expired. Contact, WhatsApp, and chat are unavailable until the
+                  provider renews.
+                </div>
+              ) : (
+                <div className="grid">
+                  <button
+                    className="btn"
+                    style={{ flex: 2, marginTop: 0 }}
+                    onClick={() => {
+                      setServiceIndex(0);
+                      setMode(currentProvider.serviceMode === 'Incall' ? 'incall' : 'outcall');
+                      setStage('order');
+                    }}
+                  >
+                    Order
+                  </button>
+                  <button className="btn ghost" style={{ marginTop: 0 }} onClick={handleOpenChat}>
+                    Chat
+                  </button>
+                  <button
+                    className="btn ghost"
+                    style={{ marginTop: 0 }}
+                    onClick={() => setOverlay('contact')}
+                  >
+                    Call
+                  </button>
+                </div>
+              )}
+
+              <button
+                className="btn ghost"
+                style={{ borderColor: 'var(--acc)', color: 'var(--acc)' }}
+                onClick={() => setOverlay('reward')}
+              >
+                🎁 Reward this service provider
+              </button>
+
+              <div className="chips" style={{ justifyContent: 'center' }}>
+                <button
+                  className="chip"
+                  style={{ border: 0, color: 'var(--mut)' }}
+                  onClick={() => handleFlagProvider(currentProvider.id, 'block')}
+                >
+                  Block
+                </button>
+                <button
+                  className="chip"
+                  style={{ border: 0, color: 'var(--mut)' }}
+                  onClick={() => handleFlagProvider(currentProvider.id, 'report')}
+                >
+                  Report
+                </button>
+              </div>
+            </>
+          )}
+
+        {user &&
+          activeRole === 'public' &&
+          tab === 'home' &&
+          !overlay &&
+          stage === 'order' &&
+          currentProvider && (
+            <>
+              <button className="chip" onClick={() => setStage('profile')}>
+                ‹ Back
+              </button>
+              <div className="row" style={{ border: 0 }}>
+                <div className="av">{currentProvider.i}</div>
+                <div className="grow">
+                  <b>{currentProvider.n}</b>
+                  <div className="mut">
+                    {currentProvider.t} · {currentProvider.d} m away
+                  </div>
+                </div>
+              </div>
+              {currentProvider.sv.map((x, i) => (
+                <button
+                  key={x[0]}
+                  className={`ride${i === serviceIndex ? ' sel' : ''}`}
+                  onClick={() => setServiceIndex(i)}
+                >
+                  <div className="grow">
+                    <b>{x[0]}</b>
+                  </div>
+                  <div className="price">KES {x[1]}</div>
+                </button>
+              ))}
+              <div className="chips">
+                {(currentProvider.serviceMode === 'Outcall' ||
+                  currentProvider.serviceMode === 'Both' ||
+                  currentProvider.serviceMode !== 'Incall') && (
+                  <button
+                    className={`chip${mode === 'outcall' ? ' on' : ''}`}
+                    onClick={() => setMode('outcall')}
+                  >
+                    Outcall
+                    {currentProvider.outcallPrice ? ` · KES ${currentProvider.outcallPrice}` : ''}
+                  </button>
+                )}
+                {(currentProvider.serviceMode === 'Incall' ||
+                  currentProvider.serviceMode === 'Both') && (
+                  <button
+                    className={`chip${mode === 'incall' ? ' on' : ''}`}
+                    onClick={() => setMode('incall')}
+                  >
+                    Incall
+                    {currentProvider.incallPrice ? ` · KES ${currentProvider.incallPrice}` : ''}
+                  </button>
+                )}
+              </div>
+              <div className="chips">
+                {(['Cash', 'M-Pesa'] as const).map((pMethod) => (
+                  <button
+                    key={pMethod}
+                    className={`chip${pay === pMethod ? ' on' : ''}`}
+                    onClick={() => setPay(pMethod)}
+                  >
+                    {pMethod}
+                  </button>
+                ))}
+              </div>
+              <div className="mut" style={{ marginTop: '8px' }}>
+                You pay the provider directly outside the platform.
+              </div>
+              <button className="btn" onClick={handleRequestOrder}>
+                Order {currentProvider.n.split(' ')[0]}
+              </button>
+            </>
+          )}
+
+        {user &&
+          activeRole === 'public' &&
+          tab === 'home' &&
+          !overlay &&
+          stage === 'search' &&
+          currentProvider && (
+            <>
+              <h2>Contacting {currentProvider.n.split(' ')[0]}…</h2>
+              <p className="mut">Waiting for them to accept your order.</p>
+              <div className="bar">
+                <i style={{ width: '100%' }} />
+              </div>
+              <button className="btn ghost" onClick={handleCancelOrEndOrder}>
+                Cancel order
+              </button>
+            </>
+          )}
+
+        {user &&
+          activeRole === 'public' &&
+          tab === 'home' &&
+          !overlay &&
+          (stage === 'arrive' || stage === 'serve') &&
+          currentProvider && (
+            <>
+              <h2>
+                {stage === 'arrive' ? (
+                  <>
+                    {mode === 'outcall'
+                      ? `${currentProvider.n.split(' ')[0]} is on the way (Outcall) · `
+                      : `Head to ${currentProvider.n.split(' ')[0]} (Incall) · `}
+                    <span id="eta">{etaText || `${etaMin} min`}</span>
+                  </>
+                ) : (
+                  'Service in progress'
+                )}
+              </h2>
+              <div className="mut" style={{ marginTop: '4px' }}>
+                {currentProvider.t} · {selectedServiceName} ({mode === 'incall' ? 'Incall' : 'Outcall'}) · KES{' '}
+                {selectedPrice} · pay the provider directly
+              </div>
+              {stage === 'arrive' && (
+                <div className="mut" style={{ fontSize: '11px', marginTop: '2px' }}>
+                  Turn-by-turn street route preview coming soon
+                </div>
+              )}
+              <div className="bar">
+                <i id="tb" style={{ width: stage === 'serve' ? `${serveProgress}%` : '0%' }} />
+              </div>
+              <div className="grid">
+                <button className="btn ghost sm" onClick={handleOpenChat}>
+                  Chat
+                </button>
+                <button className="btn ghost sm" onClick={() => setOverlay('contact')}>
+                  Call
+                </button>
+                <button
+                  className="btn ghost sm"
+                  style={{ color: 'var(--warn)' }}
+                  onClick={handleCancelOrEndOrder}
+                >
+                  {stage === 'arrive' ? 'Cancel' : 'End'}
+                </button>
+              </div>
+            </>
+          )}
+
+        {user &&
+          activeRole === 'public' &&
+          tab === 'home' &&
+          !overlay &&
+          stage === 'done' &&
+          currentProvider && (
+            <>
+              <h1 style={{ textAlign: 'center' }}>All done</h1>
+              <div className="mut" style={{ textAlign: 'center' }}>
+                {currentProvider.n} · {selectedServiceName}
+              </div>
+              <div
+                style={{
+                  textAlign: 'center',
+                  fontSize: '30px',
+                  fontWeight: 700,
+                  margin: '8px 0',
+                }}
+              >
+                KES {selectedPrice + tip}
+              </div>
+              <div className="mut" style={{ textAlign: 'center' }}>
+                Pay {currentProvider.n.split(' ')[0]} directly · {pay}
+              </div>
+              <div className="stars">
+                {[1, 2, 3, 4, 5].map((i) => (
+                  <button
+                    key={i}
+                    className={i <= rate ? 'on' : ''}
+                    aria-label={`${i} stars`}
+                    onClick={() => setRate(i)}
+                  >
+                    ★
+                  </button>
+                ))}
+              </div>
+              <div className="chips" style={{ justifyContent: 'center' }}>
+                {[0, 20, 50, 100].map((tAmt) => (
+                  <button
+                    key={tAmt}
+                    className={`chip${tip === tAmt ? ' on' : ''}`}
+                    onClick={() => setTip(tAmt)}
+                  >
+                    {tAmt ? `+KES ${tAmt}` : 'No tip'}
+                  </button>
+                ))}
+              </div>
+              <button className="btn" onClick={handleSaveJob}>
+                Done
+              </button>
+            </>
+          )}
+
+        {user && activeRole === 'provider' && !myProviderProfile && (
+          <>
+            <h1>Set up your profile</h1>
+            <div className="mut">
+              Upload 1 to 4 photos (min 1, max 4) before continuing to Wallet.
+            </div>
+            <input
+              id="pn"
+              className="pop-input"
+              placeholder="Nickname or real name"
+              value={pn}
+              onChange={(e) => setPn(e.target.value)}
+            />
+            <textarea
+              id="about"
+              className="pop-textarea"
+              maxLength={280}
+              placeholder="About (short description, 280 characters max)"
+              value={about}
+              onChange={(e) => setAbout(e.target.value.slice(0, 280))}
+            />
+            <div className="mut" style={{ textAlign: 'right', fontSize: '11px', marginTop: '2px' }}>
+              {about.length}/280
+            </div>
+            <div className="grid" style={{ marginTop: '0' }}>
+              <select
+                id="gender"
+                className="pop-select"
+                aria-label="Gender"
+                value={gender}
+                onChange={(e) => setGender(e.target.value)}
+              >
+                {GENDER_OPTIONS.map((gOpt) => (
+                  <option key={gOpt} value={gOpt}>
+                    Gender: {gOpt}
+                  </option>
+                ))}
+              </select>
+              <select
+                id="orientation"
+                className="pop-select"
+                aria-label="Sexual orientation"
+                value={sexualOrientation}
+                onChange={(e) => setSexualOrientation(e.target.value)}
+              >
+                {ORIENTATION_OPTIONS.map((oOpt) => (
+                  <option key={oOpt} value={oOpt}>
+                    Orientation: {oOpt}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <select
+              id="county"
+              className="pop-select"
+              aria-label="County"
+              value={county}
+              onChange={(e) => setCounty(e.target.value)}
+            >
+              {KENYA_COUNTIES.map((cOpt) => (
+                <option key={cOpt} value={cOpt}>
+                  County: {cOpt}
+                </option>
+              ))}
+            </select>
+            <input
+              id="city"
+              className="pop-input"
+              placeholder="City / Town (e.g. Nairobi, Westlands, Nyali)"
+              value={city}
+              onChange={(e) => setCity(e.target.value)}
+            />
+            <input
+              id="ps"
+              className="pop-input"
+              placeholder="Service offered (e.g. Massage, Barber, Braids)"
+              value={ps}
+              onChange={(e) => setPs(e.target.value)}
+            />
+            <div className="chips">
+              {(['Outcall', 'Incall', 'Both'] as const).map((mOpt) => (
+                <button
+                  key={mOpt}
+                  type="button"
+                  className={`chip${pm === mOpt ? ' on' : ''}`}
+                  onClick={() => setPm(mOpt)}
+                >
+                  {mOpt}
+                </button>
+              ))}
+            </div>
+            {(pm === 'Incall' || pm === 'Both') && (
+              <input
+                id="incall-price"
+                className="pop-input"
+                type="number"
+                inputMode="numeric"
+                placeholder="Incall price (KES)"
+                value={incallPrice}
+                onChange={(e) => setIncallPrice(e.target.value)}
+              />
+            )}
+            {(pm === 'Outcall' || pm === 'Both') && (
+              <input
+                id="outcall-price"
+                className="pop-input"
+                type="number"
+                inputMode="numeric"
+                placeholder="Outcall price (KES)"
+                value={outcallPrice}
+                onChange={(e) => setOutcallPrice(e.target.value)}
+              />
+            )}
+            <input
+              id="ph"
+              className="pop-input"
+              type="tel"
+              placeholder="Mobile number"
+              value={ph}
+              onChange={(e) => setPh(e.target.value)}
+            />
+            <div className="chips">
+              {(['Clients call me', 'Clients WhatsApp me'] as const).map((cOpt) => (
+                <button
+                  key={cOpt}
+                  type="button"
+                  className={`chip${pc === cOpt ? ' on' : ''}`}
+                  onClick={() => setPc(cOpt)}
+                >
+                  {cOpt}
+                </button>
+              ))}
+            </div>
+
+            <div className="card" style={{ marginTop: '10px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <div>
+                  <b>Upload photos ({setupPhotos.length}/4)</b>
+                  <div className="mut">Min 1 photo required · Up to 4 optional</div>
+                </div>
+                <button
+                  type="button"
+                  className="chip on"
+                  disabled={setupPhotos.length >= 4}
+                  style={setupPhotos.length >= 4 ? { opacity: 0.45 } : undefined}
+                  onClick={() => setupPhotoInputRef.current?.click()}
+                >
+                  + Upload
+                </button>
+                <input
+                  ref={setupPhotoInputRef}
+                  type="file"
+                  multiple
+                  accept="image/png,image/jpeg,image/webp"
+                  style={{ display: 'none' }}
+                  onChange={handleAddSetupPhoto}
+                />
+              </div>
+              {setupPhotos.length > 0 && (
+                <div className="photo-grid">
+                  {setupPhotos.map((phItem, idx) => (
+                    <div className="photo-tile" key={idx}>
+                      <img src={phItem.dataUrl} alt={`Upload ${idx + 1}`} />
+                      <button
+                        type="button"
+                        className="photo-del"
+                        aria-label="Remove photo"
+                        onClick={() => handleRemoveSetupPhoto(idx)}
+                      >
+                        ×
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <button className="btn" onClick={handleSaveProfile}>
+              Save profile &amp; go to Wallet
+            </button>
+          </>
+        )}
+
+        {user &&
+          activeRole === 'provider' &&
+          myProviderProfile &&
+          tab === 'home' &&
+          !providerExpired &&
+          overlay === 'cust_chat' &&
+          selectedCustomer && (
+            <>
+              <div className="row" style={{ border: 0 }}>
+                <button className="chip" onClick={() => setOverlay(null)}>
+                  ‹
+                </button>
+                <div className="av">{selectedCustomer.initials}</div>
+                <div>
+                  <b>{selectedCustomer.name}</b>
+                  <div style={{ fontSize: '12px', color: 'var(--ok)' }}>
+                    {selectedCustomer.distanceM} m away
+                  </div>
+                </div>
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column' }}>
+                {msgs.map((m, idx) => (
+                  <div key={idx} className={`bub${m[0] === 'p' ? ' me' : ''}`}>
+                    {m[1]}
+                  </div>
+                ))}
+              </div>
+              <div style={{ display: 'flex', gap: '10px' }}>
+                <input
+                  ref={msgInputRef}
+                  className="pop-input"
+                  placeholder="Message customer"
+                  value={msgDraft}
+                  onChange={(e) => setMsgDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') handleSendCustomerChat();
+                  }}
+                />
+                <button
+                  className="btn"
+                  style={{ width: '52px', marginTop: '10px', fontSize: '20px' }}
+                  aria-label="Send"
+                  onClick={handleSendCustomerChat}
+                >
+                  ↑
+                </button>
+              </div>
+            </>
+          )}
+
+        {user &&
+          activeRole === 'provider' &&
+          myProviderProfile &&
+          tab === 'home' &&
+          !providerExpired &&
+          overlay === 'cust_offer' &&
+          selectedCustomer && (
+            <>
+              <button className="chip" onClick={() => setOverlay(null)}>
+                ‹ Back
+              </button>
+              <h2 style={{ marginTop: '8px' }}>Offer service to {selectedCustomer.name}</h2>
+              <div className="mut">Select a service to send directly</div>
+              {myProviderProfile.sv.map((sItem, i) => (
+                <button
+                  key={sItem[0]}
+                  className={`ride${i === offerSvcIdx ? ' sel' : ''}`}
+                  onClick={() => setOfferSvcIdx(i)}
+                >
+                  <div className="grow">
+                    <b>{sItem[0]}</b>
+                  </div>
+                  <div className="price">KES {sItem[1]}</div>
+                </button>
+              ))}
+              <input
+                className="pop-input"
+                placeholder="Optional message to customer"
+                value={offerDraftMsg}
+                onChange={(e) => setOfferDraftMsg(e.target.value)}
+              />
+              <button className="btn" onClick={handleSendServiceOffer}>
+                Send offer
+              </button>
+            </>
+          )}
+
+        {user &&
+          activeRole === 'provider' &&
+          myProviderProfile &&
+          tab === 'home' &&
+          !providerExpired &&
+          !overlay && (
+            <>
+              <div className="row" style={{ border: 0, padding: 0 }}>
+                <div className="grow">
+                  <div className="big" style={{ fontSize: '26px', lineHeight: 1.1 }}>
+                    HABARI,
+                    <br />
+                    {providerFirstName}.
+                  </div>
+                  <div className="mut">
+                    {nearbyCustomers.length} nearby customer
+                    {nearbyCustomers.length === 1 ? '' : 's'} · {providerDash.requests.length} new
+                    request{providerDash.requests.length === 1 ? '' : 's'}
+                  </div>
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', alignItems: 'flex-end' }}>
+                  <button
+                    className={`chip${providerDash.live ? ' on' : ''}`}
+                    onClick={handleToggleLive}
+                  >
+                    {providerDash.live ? '● Live' : '○ Offline'}
+                  </button>
+                  <div style={{ display: 'flex', gap: '6px' }}>
+                    <button
+                      className={`chip${user.invisible ? ' on' : ''}`}
+                      onClick={() => handleToggleInvisible(!user.invisible)}
+                    >
+                      {user.invisible ? '🕵️ Invisible On' : '🕵️ Invisible'}
+                    </button>
+                    <button
+                      className={`chip${user.locationOn ? ' on' : ''}`}
+                      onClick={() => handleToggleLocation(!user.locationOn)}
+                    >
+                      {user.locationOn ? '📍 Location On' : '📍 Location Off'}
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {geoError && (
+                <div className="card" style={{ marginTop: '10px', border: '1px solid var(--warn)' }}>
+                  <b style={{ color: 'var(--warn)' }}>Location needed</b>
+                  <div className="mut" style={{ marginTop: '4px' }}>
+                    {geoError}
+                  </div>
+                </div>
+              )}
+
+              {user.invisible && (
+                <div className="mut" style={{ marginTop: '6px', color: 'var(--ok)' }}>
+                  Invisible mode is on — your location is not stored or shown to others.
+                </div>
+              )}
+
+              {!user.locationOn && (
+                <div className="card" style={{ marginTop: '10px' }}>
+                  <b>Mobile location is off</b>
+                  <p className="mut" style={{ margin: '4px 0 0' }}>
+                    Turn on mobile location to see nearby public customers and appear on the map.
+                  </p>
+                  <button className="btn sm" style={{ marginTop: '8px' }} onClick={() => handleToggleLocation(true)}>
+                    Turn on mobile location
+                  </button>
+                </div>
+              )}
+
+              {providerDash.blacklisted && (
+                <div className="card" style={{ marginTop: '10px', border: '1px solid var(--warn)' }}>
+                  <b style={{ color: 'var(--warn)' }}>Account blacklisted by Admin</b>
+                  <div className="mut" style={{ marginTop: '4px' }}>
+                    Your profile is blocked and hidden from public users until Admin removes you from
+                    the blacklist.
+                  </div>
+                </div>
+              )}
+
+              {/* Photo Portfolio (min 1, max 4) */}
+              <div className="card" style={{ marginTop: '10px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <div>
+                    <b>Your photos ({myProviderProfile.photoCount}/4)</b>
+                    <div className="mut">
+                      {myProviderProfile.photoCount < 1
+                        ? 'Upload at least 1 photo (up to 4) to appear on map'
+                        : `${myProviderProfile.photoCount}/4 uploaded (min 1, max 4)`}
+                    </div>
+                  </div>
+                  <button
+                    className="chip on"
+                    disabled={myProviderProfile.photoCount >= 4}
+                    style={myProviderProfile.photoCount >= 4 ? { opacity: 0.45 } : undefined}
+                    onClick={() => photoInputRef.current?.click()}
+                  >
+                    + Upload
+                  </button>
+                  <input
+                    ref={photoInputRef}
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    style={{ display: 'none' }}
+                    onChange={handleUploadPhotoFile}
+                  />
+                </div>
+                {myProviderProfile.photos.length > 0 && (
+                  <div className="photo-grid">
+                    {myProviderProfile.photos.map((phItem) => (
+                      <div className="photo-tile" key={phItem.id}>
+                        <img src={phItem.url} alt={phItem.caption || 'Work'} />
+                        <button
+                          className="photo-del"
+                          aria-label="Remove photo"
+                          onClick={() => handleDeletePhoto(phItem.id)}
+                        >
+                          ×
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Nearby Public Customers */}
+              {user.locationOn && (
+                <>
+                  <h2 style={{ marginTop: '14px' }}>Nearby customers</h2>
+                  {nearbyCustomers.length ? (
+                    nearbyCustomers.map((c) => (
+                      <div className="row" key={c.id}>
+                        <div className="av">{c.initials}</div>
+                        <div className="grow">
+                          <b>{c.name}</b>
+                          <div className="mut">{c.distanceM} m away · Location on</div>
+                        </div>
+                        <button
+                          className="chip"
+                          onClick={() => handleOpenCustomerChat(c)}
+                        >
+                          Chat
+                        </button>
+                        <button
+                          className="chip on"
+                          onClick={() => {
+                            setSelectedCustomer(c);
+                            setOfferSvcIdx(0);
+                            setOverlay('cust_offer');
+                          }}
+                        >
+                          Offer
+                        </button>
+                      </div>
+                    ))
+                  ) : (
+                    <p className="mut">No public customers with location on nearby.</p>
+                  )}
+                </>
+              )}
+
+              <div className="card" style={{ marginTop: '10px' }}>
+                <div className="mut">Earned this week (paid outside platform)</div>
+                <div className="big" style={{ fontSize: '28px' }}>
+                  KES {providerDash.earnings.toLocaleString()}
+                </div>
+                <div className="wk">
+                  {[50, 70, 45, 80, 60, 90, 40].map((h, i) => (
+                    <div key={i}>
+                      <i style={{ height: `${h * 0.5}px` }} />
+                      {'MTWTFSS'[i]}
+                    </div>
+                  ))}
+                </div>
+              </div>
+              <div className="grid">
+                <div className="card">
+                  <div className="mut">Jobs</div>
+                  <div className="big">{providerDash.jobs}</div>
+                </div>
+                <div className="card">
+                  <div className="mut">Rating</div>
+                  <div className="big">{providerDash.rating.toFixed(1)}</div>
+                </div>
+                <div className="card">
+                  <div className="mut">Plan</div>
+                  <div className="big">{providerDash.daysLeft}d</div>
+                </div>
+              </div>
+              <h2 style={{ marginTop: '14px' }}>New requests</h2>
+              {providerDash.requests.length ? (
+                providerDash.requests.map((q) => (
+                  <div className="row" key={q.id}>
+                    <div className="av">{q.i}</div>
+                    <div className="grow">
+                      <b>{q.n}</b>
+                      <div className="mut">
+                        {q.s} · {q.d}
+                      </div>
+                    </div>
+                    <b>KES {q.p}</b>
+                    <button
+                      className="btn sm"
+                      style={{ width: 'auto', padding: '0 16px' }}
+                      onClick={() => handleAcceptRequest(q)}
+                    >
+                      Accept
+                    </button>
+                  </div>
+                ))
+              ) : (
+                <p className="mut">No new requests. Stay live to be found.</p>
+              )}
+            </>
+          )}
+
+        {user && activeRole === 'provider' && myProviderProfile && tab === 'wal' && (
+          <>
+            <h1>My wallet</h1>
+            {providerDash.blacklisted && (
+              <div className="card" style={{ marginBottom: '10px', border: '1px solid var(--warn)' }}>
+                <b style={{ color: 'var(--warn)' }}>Account blacklisted by Admin</b>
+                <div className="mut" style={{ marginTop: '4px' }}>
+                  You are currently hidden from public users until Admin unblocks your profile.
+                </div>
+              </div>
+            )}
+            {providerExpired && (
+              <div className="card" style={{ marginBottom: '10px', border: '1px solid var(--warn)' }}>
+                <b style={{ color: 'var(--warn)' }}>Subscription required / expired</b>
+                <div className="mut" style={{ marginTop: '4px' }}>
+                  Only Wallet and Alerts are accessible until you subscribe (KES 250/mo). Public
+                  customers cannot see your contact or chat with you.
+                </div>
+              </div>
+            )}
+            <div className="card">
+              <div className="mut">Private wallet balance (1 Coin = KES 1)</div>
+              <div className="big" style={{ fontSize: '28px' }}>
+                KES {providerDash.balance} · 🪙 {providerDash.balance} Coins
+              </div>
+              <div
+                className="mut"
+                style={{ color: providerDash.subscribed ? 'var(--ok)' : 'var(--warn)' }}
+              >
+                {providerDash.subscribed
+                  ? `Subscription active · ${providerDash.daysLeft} days left`
+                  : 'Subscription inactive — deposit or collect client coins to subscribe'}
+              </div>
+            </div>
+            <div
+              className="card"
+              style={{ display: 'flex', justifyContent: 'space-between', marginTop: '10px' }}
+            >
+              <span>Monthly subscription</span>
+              <b>KES 250 (250 Coins)</b>
+            </div>
+            <p className="mut" style={{ marginTop: '10px' }}>
+              Deposit via manual M-Pesa or receive coin gifts from clients. Coins credit your
+              wallet automatically (1 Coin = KES 1) and can pay subscriptions or be withdrawn into cash.
+            </p>
+            <div className="grid">
+              <button
+                className="btn ghost sm"
+                onClick={() => {
+                  setDepositAmount('250');
+                  setDepositModalOpen(true);
+                }}
+              >
+                Deposit
+              </button>
+              <button
+                className="btn sm"
+                style={{ opacity: providerDash.balance >= 250 ? 1 : 0.5 }}
+                onClick={handleSubscribe}
+              >
+                {providerDash.subscribed ? 'Renew (250)' : 'Subscribe (250)'}
+              </button>
+            </div>
+            <button
+              className="btn ghost"
+              style={{ marginTop: '10px', opacity: providerDash.balance >= 50 ? 1 : 0.5 }}
+              onClick={() => {
+                setWithdrawPhone(myProviderProfile.ph || '');
+                setWithdrawAmount(String(Math.min(250, Math.max(50, providerDash.balance || 50))));
+                setWithdrawModalOpen(true);
+              }}
+            >
+              Withdraw coins to cash (M-Pesa)
+            </button>
+
+            {myCoinTransfers.length > 0 && (
+              <>
+                <h2 style={{ marginTop: '14px' }}>Coin gifts received</h2>
+                {myCoinTransfers.map((ct) => (
+                  <div className="row" key={ct.id}>
+                    <div className="grow">
+                      <b>From {ct.fromName}</b>
+                      <div className="mut">
+                        {ct.message ? `${ct.message} · ` : ''}
+                        {new Date(ct.createdAt).toLocaleString()}
+                      </div>
+                    </div>
+                    <b style={{ color: 'var(--ok)' }}>+{ct.coins} Coins</b>
+                  </div>
+                ))}
+              </>
+            )}
+
+            {myWithdrawals.length > 0 && (
+              <>
+                <h2 style={{ marginTop: '14px' }}>Cash withdrawals</h2>
+                {myWithdrawals.map((wd) => (
+                  <div className="row" key={wd.id}>
+                    <div className="grow">
+                      <b>M-Pesa {wd.phone}</b>
+                      <div className="mut">{wd.t}</div>
+                    </div>
+                    <div style={{ textAlign: 'right' }}>
+                      <b>KES {wd.amount}</b>
+                      <div
+                        className="mut"
+                        style={{ color: wd.status === 'paid' ? 'var(--ok)' : 'var(--mut)' }}
+                      >
+                        {wd.status}
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </>
+            )}
+
+            {myDeposits.length > 0 && (
+              <>
+                <h2 style={{ marginTop: '14px' }}>Deposit history</h2>
+                {myDeposits.map((dep) => (
+                  <div className="row" key={dep.id}>
+                    <div className="grow">
+                      <b>{dep.c}</b>
+                      <div className="mut">{dep.t}</div>
+                    </div>
+                    <div style={{ textAlign: 'right' }}>
+                      <b>KES {dep.amount}</b>
+                      <div
+                        className="mut"
+                        style={{
+                          color:
+                            dep.status === 'approved'
+                              ? 'var(--ok)'
+                              : dep.status === 'rejected'
+                                ? 'var(--warn)'
+                                : 'var(--mut)',
+                        }}
+                      >
+                        {dep.status}
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </>
+            )}
+          </>
+        )}
+
+        {user && activeRole === 'provider' && myProviderProfile && tab === 'notif' && (
+          <>
+            <div className="row" style={{ border: 0, padding: 0 }}>
+              <div className="grow">
+                <h1>Alerts</h1>
+                <div className="mut">Payment approvals &amp; subscription updates</div>
+              </div>
+              {unreadNotifCount > 0 && (
+                <button className="chip" onClick={handleMarkNotificationsRead}>
+                  Mark read
+                </button>
+              )}
+            </div>
+            {notifications.length ? (
+              notifications.map((n) => (
+                <div className="row" key={n.id}>
+                  <div className="grow">
+                    <b>
+                      {!n.is_read && <span style={{ color: 'var(--acc)' }}>● </span>}
+                      {n.title}
+                    </b>
+                    <div className="mut" style={{ marginTop: '2px' }}>
+                      {n.body}
+                    </div>
+                    <div className="mut" style={{ fontSize: '11px', marginTop: '2px' }}>
+                      {new Date(n.created_at).toLocaleString()}
+                    </div>
+                  </div>
+                </div>
+              ))
+            ) : (
+              <p className="mut" style={{ marginTop: '10px' }}>
+                No notifications yet.
+              </p>
+            )}
+          </>
+        )}
+
+        {user && activeRole === 'admin' && !adminStatus.unlocked && (
+          <>
+            <h1>{adminStatus.configured ? 'Admin access' : 'Claim admin access'}</h1>
+            <div className="mut">
+              {adminStatus.configured
+                ? 'Enter the admin passcode to authenticate and approve M-Pesa deposits.'
+                : 'Set a server admin passcode to unlock deposit approvals.'}
+            </div>
+            <input
+              className="pop-input"
+              type="password"
+              placeholder={
+                adminStatus.configured ? 'Admin passcode' : 'Choose admin passcode (4+ chars)'
+              }
+              value={adminPasscode}
+              onChange={(e) => setAdminPasscode(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') handleAdminUnlock();
+              }}
+            />
+            <button className="btn" onClick={handleAdminUnlock}>
+              {adminStatus.configured ? 'Unlock deposits' : 'Set passcode & open'}
+            </button>
+          </>
+        )}
+
+        {user && activeRole === 'admin' && adminStatus.unlocked && (
+          <>
+            <h1>Admin dashboard</h1>
+            <div className="seg" role="tablist" aria-label="Admin sections">
+              <button
+                type="button"
+                className={adminSubTab === 'providers' ? 'on' : ''}
+                onClick={() => setAdminSubTab('providers')}
+              >
+                Providers ({adminStats.pendingProviders})
+              </button>
+              <button
+                type="button"
+                className={adminSubTab === 'public' ? 'on' : ''}
+                onClick={() => setAdminSubTab('public')}
+              >
+                Public ({adminStats.pendingPublic})
+              </button>
+              <button
+                type="button"
+                className={adminSubTab === 'banking' ? 'on' : ''}
+                onClick={() => setAdminSubTab('banking')}
+              >
+                Banking
+              </button>
+            </div>
+
+            {adminSubTab === 'providers' && (
+              <>
+                <div className="grid">
+                  <div className="card">
+                    <div className="mut">Provider pending</div>
+                    <div className="big">{adminStats.pendingProviders}</div>
+                  </div>
+                  <div className="card">
+                    <div className="mut">Active</div>
+                    <div className="big">{adminStats.active}</div>
+                  </div>
+                </div>
+                <div className="grid">
+                  <div className="card">
+                    <div className="mut">Blacklisted</div>
+                    <div className="big" style={{ color: 'var(--warn)' }}>
+                      {adminStats.blacklisted}
+                    </div>
+                  </div>
+                  <div className="card">
+                    <div className="mut">Expired / Inactive</div>
+                    <div className="big">{adminStats.suspended}</div>
+                  </div>
+                </div>
+
+                <h2 style={{ marginTop: '14px' }}>Service provider deposit approvals</h2>
+                {adminProviderDeposits.length ? (
+                  adminProviderDeposits.map((d) => (
+                    <div className="row" style={{ flexWrap: 'wrap' }} key={d.id}>
+                      <div className="grow">
+                        <b>{d.n}</b>
+                        <div className="mut">
+                          Provider wallet · {d.c} · {d.t}
+                        </div>
+                      </div>
+                      <b>KES {d.amount}</b>
+                      <div style={{ display: 'flex', gap: '8px', width: '100%' }}>
+                        <button className="btn sm" onClick={() => handleResolveDeposit(d.id, true)}>
+                          Approve
+                        </button>
+                        <button
+                          className="btn ghost sm"
+                          onClick={() => handleResolveDeposit(d.id, false)}
+                        >
+                          Decline
+                        </button>
+                      </div>
+                    </div>
+                  ))
+                ) : (
+                  <p className="mut" style={{ marginTop: '8px' }}>
+                    No pending service provider deposits.
+                  </p>
+                )}
+
+                {adminWithdrawals.length > 0 && (
+                  <>
+                    <h2 style={{ marginTop: '14px' }}>Cash withdrawals</h2>
+                    {adminWithdrawals.map((wd) => (
+                      <div className="row" key={wd.id}>
+                        <div className="grow">
+                          <b>{wd.providerName}</b>
+                          <div className="mut">
+                            {wd.phone} · {wd.t}
+                          </div>
+                        </div>
+                        <b>KES {wd.amount}</b>
+                        <button
+                          className="chip on"
+                          onClick={() => handleCompleteWithdrawal(wd.id)}
+                        >
+                          Mark paid
+                        </button>
+                      </div>
+                    ))}
+                  </>
+                )}
+
+                {adminProviders.length > 0 && (
+                  <>
+                    <h2 style={{ marginTop: '14px' }}>Service providers</h2>
+                    {adminProviders.map((ap) => (
+                      <div className="row" style={{ flexWrap: 'wrap' }} key={ap.id}>
+                        <div className="grow">
+                          <b>
+                            {ap.n}{' '}
+                            {ap.blacklisted && (
+                              <span style={{ color: 'var(--warn)', fontSize: '12px' }}>
+                                (Blacklisted)
+                              </span>
+                            )}
+                          </b>
+                          <div className="mut">
+                            {ap.t} · Wallet KES {ap.balance} · {ap.photoCount} photos
+                          </div>
+                        </div>
+                        <div style={{ display: 'flex', gap: '6px' }}>
+                          {ap.blacklisted ? (
+                            <button
+                              className="chip"
+                              style={{ color: 'var(--ok)', borderColor: 'var(--ok)' }}
+                              onClick={() => handleToggleBlacklistProvider(ap.id, false)}
+                            >
+                              Unblock
+                            </button>
+                          ) : (
+                            <button
+                              className="chip"
+                              style={{ color: 'var(--warn)', borderColor: 'var(--warn)' }}
+                              onClick={() => handleToggleBlacklistProvider(ap.id, true)}
+                            >
+                              Blacklist
+                            </button>
+                          )}
+                          {!ap.blacklisted && ap.subscribed && (
+                            <button
+                              className="chip"
+                              style={{ color: 'var(--mut)', borderColor: 'var(--line)' }}
+                              onClick={() => handleExpireProvider(ap.id)}
+                            >
+                              Expire
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </>
+                )}
+              </>
+            )}
+
+            {adminSubTab === 'public' && (
+              <>
+                <div className="grid">
+                  <div className="card">
+                    <div className="mut">Public coin pending</div>
+                    <div className="big">{adminStats.pendingPublic}</div>
+                  </div>
+                  <div className="card">
+                    <div className="mut">Public wallets</div>
+                    <div className="big">{adminPublicUsers.length}</div>
+                  </div>
+                </div>
+
+                <h2 style={{ marginTop: '14px' }}>Public user deposit approvals</h2>
+                {adminPublicDeposits.length ? (
+                  adminPublicDeposits.map((d) => (
+                    <div className="row" style={{ flexWrap: 'wrap' }} key={d.id}>
+                      <div className="grow">
+                        <b>{d.n}</b>
+                        <div className="mut">
+                          Public coins (1 Coin = KES 1) · {d.c} · {d.t}
+                        </div>
+                      </div>
+                      <b>
+                        {d.amount} Coins (KES {d.amount})
+                      </b>
+                      <div style={{ display: 'flex', gap: '8px', width: '100%' }}>
+                        <button className="btn sm" onClick={() => handleResolveDeposit(d.id, true)}>
+                          Approve
+                        </button>
+                        <button
+                          className="btn ghost sm"
+                          onClick={() => handleResolveDeposit(d.id, false)}
+                        >
+                          Decline
+                        </button>
+                      </div>
+                    </div>
+                  ))
+                ) : (
+                  <p className="mut" style={{ marginTop: '8px' }}>
+                    No pending public user coin deposits.
+                  </p>
+                )}
+
+                <h2 style={{ marginTop: '14px' }}>Public user coin wallets</h2>
+                {adminPublicUsers.length ? (
+                  adminPublicUsers.map((pu) => (
+                    <div className="row" key={pu.id}>
+                      <div className="grow">
+                        <b>
+                          {pu.name}{' '}
+                          {pu.isGuest && (
+                            <span className="mut" style={{ fontWeight: 500 }}>
+                              (Guest)
+                            </span>
+                          )}
+                        </b>
+                        <div className="mut">
+                          {pu.locationOn ? 'Location ON' : 'Location OFF'}
+                        </div>
+                      </div>
+                      <b>🪙 {pu.coinBalance} Coins</b>
+                    </div>
+                  ))
+                ) : (
+                  <p className="mut" style={{ marginTop: '8px' }}>
+                    No public user wallets yet.
+                  </p>
+                )}
+              </>
+            )}
+
+            {adminSubTab === 'banking' && (
+              <>
+                <div className="card" style={{ marginTop: '10px' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px' }}>
+                    <div>
+                      <div className="mut">Active fiscal year · {adminBanking.activeYear}</div>
+                      <div className="big" style={{ color: 'var(--ok)' }}>
+                        KES {adminBanking.yearTotal.toLocaleString()}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      className="chip on"
+                      onClick={handleCloseFiscalYear}
+                    >
+                      Close {adminBanking.activeYear} & Archive
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid">
+                  <div className="card">
+                    <div className="mut">Per Day (Today)</div>
+                    <div className="big">KES {adminBanking.todayTotal.toLocaleString()}</div>
+                  </div>
+                  <div className="card">
+                    <div className="mut">Per Month</div>
+                    <div className="big">KES {adminBanking.monthTotal.toLocaleString()}</div>
+                  </div>
+                </div>
+
+                <div className="grid">
+                  <div className="card">
+                    <div className="mut">Per Year ({adminBanking.activeYear})</div>
+                    <div className="big">KES {adminBanking.yearTotal.toLocaleString()}</div>
+                  </div>
+                  <div className="card">
+                    <div className="mut">All-Time Revenue</div>
+                    <div className="big">KES {adminBanking.allTimeTotal.toLocaleString()}</div>
+                  </div>
+                </div>
+
+                <div className="card" style={{ marginTop: '10px' }}>
+                  <div className="mut">Revenue breakdown ({adminBanking.activeYear})</div>
+                  <div className="row" style={{ padding: '6px 0' }}>
+                    <span className="grow">Provider wallet deposits</span>
+                    <b>KES {adminBanking.providerDepositsTotal.toLocaleString()}</b>
+                  </div>
+                  <div className="row" style={{ padding: '6px 0' }}>
+                    <span className="grow">Public coin deposits</span>
+                    <b>KES {adminBanking.publicCoinDepositsTotal.toLocaleString()}</b>
+                  </div>
+                  <div className="row" style={{ padding: '6px 0' }}>
+                    <span className="grow mut">Subscriptions earned (wallet debits)</span>
+                    <b className="mut">KES {adminBanking.subscriptionsTotal.toLocaleString()}</b>
+                  </div>
+                </div>
+
+                <h2 style={{ marginTop: '14px' }}>Monthly revenue ({adminBanking.activeYear})</h2>
+                {adminBanking.monthlyBreakdown.some((m) => m.total > 0) ? (
+                  <div className="card" style={{ marginTop: '8px' }}>
+                    <div className="wk" style={{ height: '72px' }}>
+                      {(() => {
+                        const maxVal = Math.max(
+                          1,
+                          ...adminBanking.monthlyBreakdown.map((m) => m.total)
+                        );
+                        return adminBanking.monthlyBreakdown.map((m) => (
+                          <div key={m.month} title={`${m.month}: KES ${m.total}`}>
+                            <i
+                              style={{
+                                height: `${Math.max(m.total > 0 ? 8 : 2, Math.round((m.total / maxVal) * 44))}px`,
+                                opacity: m.total > 0 ? (m.isCurrent ? 1 : 0.72) : 0.2,
+                              }}
+                            />
+                            <span style={{ color: m.isCurrent ? 'var(--ink)' : undefined }}>
+                              {m.month}
+                            </span>
+                          </div>
+                        ));
+                      })()}
+                    </div>
+                  </div>
+                ) : (
+                  <p className="mut" style={{ marginTop: '6px' }}>
+                    No cash deposits recorded in {adminBanking.activeYear} yet.
+                  </p>
+                )}
+
+                <h2 style={{ marginTop: '14px' }}>Recent ledger ({adminBanking.activeYear})</h2>
+                {adminBanking.recentEntries.length ? (
+                  adminBanking.recentEntries.map((entry) => (
+                    <div className="row" key={entry.id}>
+                      <div className="grow">
+                        <b>{entry.label}</b>
+                        <div className="mut">
+                          {entry.code} · {new Date(entry.createdAt).toLocaleDateString()}
+                        </div>
+                      </div>
+                      <b style={{ color: entry.source === 'subscription' ? 'var(--mut)' : 'var(--ok)' }}>
+                        {entry.source === 'subscription' ? 'SUB ' : '+'}KES {entry.amount.toLocaleString()}
+                      </b>
+                    </div>
+                  ))
+                ) : (
+                  <p className="mut" style={{ marginTop: '6px' }}>
+                    No entries recorded yet for {adminBanking.activeYear}.
+                  </p>
+                )}
+
+                <h2 style={{ marginTop: '14px' }}>Archived years (Archive)</h2>
+                {adminBanking.archivedYears.length ? (
+                  adminBanking.archivedYears.map((arch) => (
+                    <div className="card" style={{ marginTop: '8px' }} key={`${arch.year}-${arch.closedAt}`}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                        <b>{arch.archiveLabel}</b>
+                        <b style={{ color: 'var(--ok)' }}>
+                          KES {arch.totalRevenue.toLocaleString()}
+                        </b>
+                      </div>
+                      <div className="mut" style={{ marginTop: '4px' }}>
+                        Providers: KES {arch.providerDepositsTotal.toLocaleString()} · Public: KES{' '}
+                        {arch.publicCoinDepositsTotal.toLocaleString()} · Subs: KES{' '}
+                        {arch.subscriptionsTotal.toLocaleString()}
+                      </div>
+                      <div className="mut" style={{ marginTop: '2px' }}>
+                        {arch.entryCount} deposits · Closed {new Date(arch.closedAt).toLocaleDateString()}
+                      </div>
+                    </div>
+                  ))
+                ) : (
+                  <p className="mut" style={{ marginTop: '6px' }}>
+                    No archived years yet. Closing a year moves it here and opens the next year.
+                  </p>
+                )}
+              </>
+            )}
+          </>
+        )}
+      </div>
+
+      {/* Manual M-Pesa Deposit Popup Modal */}
+      {depositModalOpen && (
+        <div className="pop-modal-backdrop" role="dialog" aria-modal="true" aria-label="Manual M-Pesa deposit">
+          <div className="pop-modal">
+            <h2>
+              {activeRole === 'public' ? 'Deposit Coins (1 Coin = KES 1)' : 'Manual M-Pesa deposit'}
+            </h2>
+            <div className="mut" style={{ marginTop: '4px' }}>
+              Pay manually via M-Pesa, then enter your transaction code and amount paid for admin
+              verification.
+            </div>
+            <input
+              id="mp"
+              className="pop-input"
+              placeholder="M-Pesa code (e.g. RC41X8K2LM)"
+              value={mpesaCode}
+              onChange={(e) => setMpesaCode(e.target.value)}
+            />
+            <input
+              id="mp-amt"
+              className="pop-input"
+              type="number"
+              inputMode="numeric"
+              placeholder="Amount paid (KES)"
+              value={depositAmount}
+              onChange={(e) => setDepositAmount(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') handleFinishDeposit();
+              }}
+            />
+            <div className="grid">
+              <button
+                className="btn ghost sm"
+                onClick={() => setDepositModalOpen(false)}
+              >
+                Cancel
+              </button>
+              <button className="btn sm" onClick={handleFinishDeposit}>
+                Finish
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Provider Cash Withdrawal Popup Modal */}
+      {withdrawModalOpen && (
+        <div className="pop-modal-backdrop" role="dialog" aria-modal="true" aria-label="Cash withdrawal">
+          <div className="pop-modal">
+            <h2>Withdraw coins to cash</h2>
+            <div className="mut" style={{ marginTop: '4px' }}>
+              Available: KES {providerDash.balance} ({providerDash.balance} Coins · 1 Coin = KES 1)
+            </div>
+            <input
+              className="pop-input"
+              type="tel"
+              placeholder="M-Pesa phone number"
+              value={withdrawPhone}
+              onChange={(e) => setWithdrawPhone(e.target.value)}
+            />
+            <input
+              className="pop-input"
+              type="number"
+              inputMode="numeric"
+              placeholder="Amount to withdraw (KES)"
+              value={withdrawAmount}
+              onChange={(e) => setWithdrawAmount(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') handleWithdrawCash();
+              }}
+            />
+            <div className="grid">
+              <button
+                className="btn ghost sm"
+                onClick={() => setWithdrawModalOpen(false)}
+              >
+                Cancel
+              </button>
+              <button className="btn sm" onClick={handleWithdrawCash}>
+                Withdraw
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {navTabs.length > 0 && (
+        <nav className="pop-nav" id="nav">
+          {navTabs.map(([tKey, label]) => (
+            <button
+              key={tKey}
+              className={tab === tKey ? 'on' : ''}
+              onClick={() => {
+                setTab(tKey);
+                setOverlay(null);
+              }}
+            >
+              {label}
+            </button>
+          ))}
+        </nav>
+      )}
+    </div>
+  );
+}
