@@ -148,6 +148,7 @@ const liveShowAccess = new Map(); // `${userId}:${providerId}` -> { expiresAt, u
 const bankingEntries = [];
 const bankingArchives = [];
 const notifications = [];
+const proximityAlertCooldown = new Map(); // `${publicUserId}:${providerUserId}` -> timestamp
 
 let adminPasscodeHash = null;
 let adminWalletCoins = 0;
@@ -207,6 +208,8 @@ function seedInitialData() {
       name: 'Amani K.',
       initials: 'AK',
       trade: 'Barber',
+      age: 26,
+      tribeOrRace: 'Kikuyu',
       distanceM: 40,
       angle: -0.9,
       bio: "Fades and beard trims. Kids' cuts too.",
@@ -233,6 +236,8 @@ function seedInitialData() {
       name: 'Mary N.',
       initials: 'MN',
       trade: 'Plumber',
+      age: 29,
+      tribeOrRace: 'Kamba',
       distanceM: 85,
       angle: 0.6,
       bio: 'Leaks, taps and drains. Same-day call-outs.',
@@ -259,6 +264,8 @@ function seedInitialData() {
       name: 'Joel O.',
       initials: 'JO',
       trade: 'Electrician',
+      age: 27,
+      tribeOrRace: 'Luo',
       distanceM: 70,
       angle: 2.3,
       bio: 'Wiring, sockets and lights. Safe and tidy.',
@@ -285,6 +292,8 @@ function seedInitialData() {
       name: 'Lucy W.',
       initials: 'LW',
       trade: 'Hair braider',
+      age: 24,
+      tribeOrRace: 'Kenyan',
       distanceM: 60,
       angle: -2.4,
       bio: 'Box braids, cornrows and twists.',
@@ -320,6 +329,8 @@ function seedInitialData() {
       name: p.name,
       initials: p.initials,
       trade: p.trade,
+      age: p.age ?? null,
+      tribeOrRace: p.tribeOrRace || '',
       distanceM: p.distanceM,
       angle: p.angle,
       lat: coords.lat,
@@ -423,9 +434,36 @@ function seedInitialData() {
   );
 
   const seedCustomers = [
-    { id: 'pub-seed-1', username: 'Brian M.', distance: 45, angle: 2.4 },
-    { id: 'pub-seed-2', username: 'Faith K.', distance: 65, angle: 0.4 },
-    { id: 'pub-seed-3', username: 'Dennis T.', distance: 55, angle: -2.1 },
+    {
+      id: 'pub-seed-1',
+      username: 'Brian M.',
+      distance: 45,
+      angle: 2.4,
+      revealPhone: true,
+      phone: '+254 711 203 441',
+      wantedService: 'Skin Fade / Barber',
+      proposedPrice: 500,
+    },
+    {
+      id: 'pub-seed-2',
+      username: 'Faith K.',
+      distance: 65,
+      angle: 0.4,
+      revealPhone: false,
+      phone: '',
+      wantedService: 'Box braids',
+      proposedPrice: 1500,
+    },
+    {
+      id: 'pub-seed-3',
+      username: 'Dennis T.',
+      distance: 55,
+      angle: -2.1,
+      revealPhone: true,
+      phone: '+254 720 889 102',
+      wantedService: 'Socket repair',
+      proposedPrice: 900,
+    },
   ];
   for (const sc of seedCustomers) {
     const coords = offsetLatLng(NAIROBI_CENTER.lat, NAIROBI_CENTER.lng, sc.distance, sc.angle);
@@ -439,8 +477,10 @@ function seedInitialData() {
       locationOn: true,
       invisible: false,
       discreet: false,
-      revealPhone: false,
-      phone: '',
+      revealPhone: sc.revealPhone,
+      phone: sc.phone,
+      wantedService: sc.wantedService,
+      proposedPrice: sc.proposedPrice,
       lat: coords.lat,
       lng: coords.lng,
       createdAt: now,
@@ -512,6 +552,8 @@ function serializeProvider(row, includePrivatePhone = false, distanceOverride, v
     n: row.name,
     i: row.initials,
     t: row.trade,
+    age: row.age ?? null,
+    tribeOrRace: row.tribeOrRace || '',
     d: distanceOverride ?? row.distanceM,
     a: row.angle,
     lat: row.lat ?? NAIROBI_CENTER.lat,
@@ -574,7 +616,7 @@ function findProviderByUserId(userId) {
   return undefined;
 }
 
-function addNotification(userId, providerId, title, body) {
+function addNotification(userId, providerId, title, body, meta = {}) {
   const now = Date.now();
   const note = {
     id: nextNotifId++,
@@ -584,9 +626,130 @@ function addNotification(userId, providerId, title, body) {
     body,
     is_read: 0,
     created_at: now,
+    ...meta,
   };
   notifications.unshift(note);
-  broadcast('notification:new', { id: note.id, title, body, created_at: now }, { userId });
+  broadcast('notification:new', { id: note.id, title, body, created_at: now, ...meta }, { userId });
+}
+
+function broadcastAlertToPublicUsers({
+  providerId,
+  providerUserId,
+  providerName,
+  providerInitials,
+  alertType,
+  message,
+  serviceName,
+  offerPrice,
+}) {
+  const now = Date.now();
+  const cleanName = String(providerName || 'Service Provider').trim() || 'Service Provider';
+  const cleanInitials = providerInitials || makeInitials(cleanName);
+  const alertObj = {
+    id: nextAlertId++,
+    provider_id: providerId || 0,
+    provider_user_id: providerUserId || null,
+    provider_name: cleanName,
+    provider_initials: cleanInitials,
+    alert_type: alertType || 'marketing',
+    is_global: true,
+    message: String(message || '').trim(),
+    service_name: String(serviceName || '').trim(),
+    offer_price: typeof offerPrice === 'number' && offerPrice > 0 ? offerPrice : null,
+    time_label: 'Just now',
+    created_at: now,
+  };
+  alerts.unshift(alertObj);
+
+  const toastTitle =
+    alertType === 'newcomer'
+      ? `New Provider: ${cleanName} joined PopApp!`
+      : `${cleanName}: ${alertObj.message}`;
+
+  for (const s of io.sockets.sockets.values()) {
+    if (s.data.role === 'public') {
+      s.emit('event', {
+        type: 'alert:new',
+        data: {
+          id: alertObj.id,
+          alertType: alertObj.alert_type,
+          providerId: alertObj.provider_id,
+          providerName: cleanName,
+          title: toastTitle,
+          message: alertObj.message,
+        },
+      });
+    }
+  }
+
+  return alertObj;
+}
+
+function notifyNearbyProvidersOfPublicUser(publicUser, { forceAlert = false } = {}) {
+  if (
+    !publicUser ||
+    publicUser.role !== 'public' ||
+    !publicUser.locationOn ||
+    publicUser.discreet ||
+    publicUser.invisible
+  ) {
+    return 0;
+  }
+
+  const pubLat = Number(publicUser.lat);
+  const pubLng = Number(publicUser.lng);
+  if (!Number.isFinite(pubLat) || !Number.isFinite(pubLng)) {
+    return 0;
+  }
+
+  const now = Date.now();
+  const cooldownMs = forceAlert ? 8 * 1000 : 5 * 60 * 1000;
+  const revealedPhone = publicUser.revealPhone && publicUser.phone ? publicUser.phone : null;
+  const wantedPart = publicUser.wantedService ? ` · Wants: ${publicUser.wantedService}` : '';
+  const pricePart =
+    typeof publicUser.proposedPrice === 'number' && publicUser.proposedPrice > 0
+      ? ` · KES ${publicUser.proposedPrice}`
+      : '';
+  const phonePart = revealedPhone ? ` · Phone: ${revealedPhone}` : ' · Phone hidden';
+
+  let alertedCount = 0;
+  for (const p of providers.values()) {
+    if (!p.userId || p.blacklisted || p.status !== 'active' || p.userId === publicUser.id) {
+      continue;
+    }
+    const distM = Math.round(haversineMeters(pubLat, pubLng, p.lat, p.lng));
+    if (distM <= 100) {
+      const cdKey = `${publicUser.id}:${p.userId}`;
+      const lastSent = proximityAlertCooldown.get(cdKey);
+      if (lastSent && now - lastSent < cooldownMs) {
+        continue;
+      }
+      proximityAlertCooldown.set(cdKey, now);
+      addNotification(
+        p.userId,
+        p.id,
+        `Nearby public user (${distM} m)`,
+        `${publicUser.username} switched on location ${distM} m away${wantedPart}${pricePart}${phonePart}`,
+        {
+          alertType: 'nearby_public',
+          customerUserId: publicUser.id,
+          customerName: publicUser.username,
+          customerInitials: makeInitials(publicUser.username),
+          customerPhone: revealedPhone,
+          distanceM: distM,
+          wantedService: String(publicUser.wantedService || ''),
+          proposedPrice:
+            typeof publicUser.proposedPrice === 'number' && publicUser.proposedPrice > 0
+              ? publicUser.proposedPrice
+              : null,
+          lat: pubLat,
+          lng: pubLng,
+        }
+      );
+      alertedCount++;
+    }
+  }
+  return alertedCount;
 }
 
 const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -761,27 +924,29 @@ function isRiderOrPublic(role) {
 }
 
 // Loop through userLocations Map and return users within 100 m using Haversine
-function computeNearbyFor(lat, lng, requesterRole, excludeSocketId) {
+function computeNearbyFor(lat, lng, _requesterRole, excludeSocketId) {
   const nearby = [];
-  const requesterIsRider = isRiderOrPublic(requesterRole);
 
   for (const [id, entry] of userLocations.entries()) {
     if (id === excludeSocketId) continue;
     if (entry.blacklisted) continue;
 
-    // Riders should only see nearby drivers / service providers
-    if (requesterIsRider && !isDriverOrProvider(entry.role)) {
-      continue;
-    }
-
     const dist = haversineMeters(lat, lng, entry.lat, entry.lng);
     if (dist <= 100) {
       nearby.push({
         id,
+        userId: entry.userId || null,
+        providerId: entry.providerId || null,
+        name: entry.name || (isDriverOrProvider(entry.role) ? 'Service Provider' : 'Public User'),
+        initials: makeInitials(entry.name || (isDriverOrProvider(entry.role) ? 'SP' : 'PU')),
         lat: entry.lat,
         lng: entry.lng,
         distanceM: Math.round(dist),
         role: entry.role,
+        revealPhone: Boolean(entry.revealPhone),
+        phone: entry.revealPhone && entry.phone ? entry.phone : null,
+        wantedService: entry.wantedService || '',
+        proposedPrice: typeof entry.proposedPrice === 'number' ? entry.proposedPrice : null,
       });
     }
   }
@@ -897,11 +1062,20 @@ io.on('connection', (socket) => {
     if (socket.data.invisible || isBlacklisted) {
       userLocations.delete(socket.id);
     } else {
+      const sockUser = socket.data.userId ? users.get(socket.data.userId) : undefined;
+      const sockProv = socket.data.userId ? findProviderByUserId(socket.data.userId) : undefined;
       userLocations.set(socket.id, {
+        userId: socket.data.userId || null,
+        providerId: sockProv?.id || null,
+        name: sockProv?.name || sockUser?.username || 'User',
         lat,
         lng,
         role: socket.data.role || 'public',
         blacklisted: isBlacklisted,
+        revealPhone: Boolean(sockUser?.revealPhone),
+        phone: sockUser?.revealPhone && sockUser?.phone ? sockUser.phone : null,
+        wantedService: sockUser?.wantedService || '',
+        proposedPrice: typeof sockUser?.proposedPrice === 'number' ? sockUser.proposedPrice : null,
         updatedAt: Date.now(),
       });
     }
@@ -914,6 +1088,13 @@ io.on('connection', (socket) => {
         live: true,
         posted: true,
       });
+    }
+
+    if (socket.data.userId) {
+      const sockUser = users.get(socket.data.userId);
+      if (sockUser && sockUser.role === 'public' && sockUser.locationOn && !sockUser.discreet && !sockUser.invisible) {
+        notifyNearbyProvidersOfPublicUser(sockUser, { forceAlert: false });
+      }
     }
 
     const nearby = computeNearbyFor(lat, lng, socket.data.role || 'public', socket.id);
@@ -981,7 +1162,7 @@ app.post('/api/auth/register', (req, res) => {
   const dist = 25 + Math.random() * 55;
   const coords = offsetLatLng(NAIROBI_CENTER.lat, NAIROBI_CENTER.lng, dist, angle);
 
-  users.set(userId, {
+  const newUserRow = {
     id: userId,
     username: cleanUser,
     passwordHash: pwHash,
@@ -993,11 +1174,26 @@ app.post('/api/auth/register', (req, res) => {
     discreet: false,
     revealPhone: false,
     phone: '',
+    wantedService: '',
+    proposedPrice: null,
+    newcomerAlertSent: chosenRole === 'provider',
     lat: coords.lat,
     lng: coords.lng,
     createdAt: Date.now(),
-  });
+  };
+  users.set(userId, newUserRow);
   usersByName.set(cleanUser.toLowerCase(), userId);
+
+  if (chosenRole === 'provider') {
+    broadcastAlertToPublicUsers({
+      providerId: 0,
+      providerUserId: userId,
+      providerName: cleanUser,
+      providerInitials: makeInitials(cleanUser),
+      alertType: 'newcomer',
+      message: 'just signed up to PopApp as a new service provider!',
+    });
+  }
 
   const token = signToken({
     userId,
@@ -1022,6 +1218,8 @@ app.post('/api/auth/register', (req, res) => {
       appearOnMap: true,
       revealPhone: false,
       phone: '',
+      wantedService: '',
+      proposedPrice: null,
       lat: coords.lat,
       lng: coords.lng,
     },
@@ -1070,6 +1268,8 @@ app.post('/api/auth/login', (req, res) => {
       appearOnMap: !Boolean(user.discreet || user.invisible),
       revealPhone: Boolean(user.revealPhone),
       phone: String(user.phone || ''),
+      wantedService: String(user.wantedService || ''),
+      proposedPrice: typeof user.proposedPrice === 'number' ? user.proposedPrice : null,
       lat: user.lat ?? NAIROBI_CENTER.lat,
       lng: user.lng ?? NAIROBI_CENTER.lng,
     },
@@ -1094,6 +1294,8 @@ app.post('/api/auth/guest', (req, res) => {
     discreet: false,
     revealPhone: false,
     phone: '',
+    wantedService: '',
+    proposedPrice: null,
     lat: NAIROBI_CENTER.lat,
     lng: NAIROBI_CENTER.lng,
     createdAt: Date.now(),
@@ -1122,6 +1324,8 @@ app.post('/api/auth/guest', (req, res) => {
       appearOnMap: true,
       revealPhone: false,
       phone: '',
+      wantedService: '',
+      proposedPrice: null,
       lat: NAIROBI_CENTER.lat,
       lng: NAIROBI_CENTER.lng,
     },
@@ -1195,6 +1399,8 @@ app.post('/api/auth/role', requireAuth, (req, res) => {
       appearOnMap: !Boolean(userRow?.discreet || userRow?.invisible),
       revealPhone: Boolean(userRow?.revealPhone),
       phone: String(userRow?.phone || ''),
+      wantedService: String(userRow?.wantedService || ''),
+      proposedPrice: typeof userRow?.proposedPrice === 'number' ? userRow.proposedPrice : null,
       lat: userRow?.lat ?? NAIROBI_CENTER.lat,
       lng: userRow?.lng ?? NAIROBI_CENTER.lng,
     },
@@ -1211,6 +1417,7 @@ app.post('/api/location', requireAuth, (req, res) => {
   const cleanLat = typeof lat === 'number' && Number.isFinite(lat) ? lat : u?.lat ?? NAIROBI_CENTER.lat;
   const cleanLng = typeof lng === 'number' && Number.isFinite(lng) ? lng : u?.lng ?? NAIROBI_CENTER.lng;
 
+  const wasLocationOn = Boolean(u?.locationOn);
   if (u) {
     u.locationOn = on;
     u.invisible = inv;
@@ -1244,10 +1451,17 @@ app.post('/api/location', requireAuth, (req, res) => {
         s.data.lastLat = cleanLat;
         s.data.lastLng = cleanLng;
         userLocations.set(s.id, {
+          userId: u?.id || session.userId,
+          providerId: myProvider?.id || null,
+          name: myProvider?.name || u?.username || 'User',
           lat: cleanLat,
           lng: cleanLng,
           role: s.data.role || session.role || 'public',
           blacklisted: Boolean(myProvider?.blacklisted),
+          revealPhone: Boolean(u?.revealPhone),
+          phone: u?.revealPhone && u?.phone ? u.phone : null,
+          wantedService: u?.wantedService || '',
+          proposedPrice: typeof u?.proposedPrice === 'number' ? u.proposedPrice : null,
           updatedAt: Date.now(),
         });
       }
@@ -1262,6 +1476,9 @@ app.post('/api/location', requireAuth, (req, res) => {
       posted: true,
     });
   }
+  if (u && u.role === 'public' && on && !inv && !u.discreet) {
+    notifyNearbyProvidersOfPublicUser(u, { forceAlert: !wasLocationOn || Boolean(enabled === true) });
+  }
   pushNearbyUpdates();
   broadcast('presence:updated', { userId: session.userId, locationOn: on, invisible: inv });
   res.json({ locationOn: on, invisible: inv, lat: cleanLat, lng: cleanLng });
@@ -1275,11 +1492,29 @@ app.post('/api/public/settings', requireAuth, (req, res) => {
     return;
   }
 
-  const { appearOnMap, discreet, revealPhone, phone, locationOn, lat, lng } = req.body || {};
+  const { appearOnMap, discreet, revealPhone, phone, wantedService, proposedPrice, locationOn, lat, lng } =
+    req.body || {};
 
   if (typeof phone === 'string') {
     const cleanPhone = phone.replace(/[^\d+\s()-]/g, '').trim().slice(0, 24);
     u.phone = cleanPhone;
+  }
+
+  if (typeof wantedService === 'string') {
+    u.wantedService = wantedService.trim().slice(0, 80);
+  }
+
+  if (proposedPrice !== undefined) {
+    if (proposedPrice === null || String(proposedPrice).trim() === '') {
+      u.proposedPrice = null;
+    } else {
+      const parsedPrice = Math.round(Number(proposedPrice));
+      if (!Number.isFinite(parsedPrice) || parsedPrice < 1 || parsedPrice > 1000000) {
+        res.status(400).json({ error: 'Enter a valid proposed price (KES 1 - 1,000,000)' });
+        return;
+      }
+      u.proposedPrice = parsedPrice;
+    }
   }
 
   if (typeof revealPhone === 'boolean') {
@@ -1318,14 +1553,24 @@ app.post('/api/public/settings', requireAuth, (req, res) => {
         s.data.lastLat = u.lat;
         s.data.lastLng = u.lng;
         userLocations.set(s.id, {
+          userId: u.id,
+          providerId: null,
+          name: u.username,
           lat: u.lat,
           lng: u.lng,
           role: 'public',
           blacklisted: false,
+          revealPhone: Boolean(u.revealPhone),
+          phone: u.revealPhone && u.phone ? u.phone : null,
+          wantedService: u.wantedService || '',
+          proposedPrice: typeof u.proposedPrice === 'number' ? u.proposedPrice : null,
           updatedAt: Date.now(),
         });
       }
     }
+  }
+  if (u.role === 'public' && u.locationOn && !nextDiscreet) {
+    notifyNearbyProvidersOfPublicUser(u, { forceAlert: true });
   }
   pushNearbyUpdates();
   broadcast('presence:updated', { userId: session.userId, locationOn: u.locationOn, discreet: nextDiscreet });
@@ -1338,6 +1583,8 @@ app.post('/api/public/settings', requireAuth, (req, res) => {
       appearOnMap: !Boolean(u.discreet),
       revealPhone: Boolean(u.revealPhone),
       phone: String(u.phone || ''),
+      wantedService: String(u.wantedService || ''),
+      proposedPrice: typeof u.proposedPrice === 'number' ? u.proposedPrice : null,
     },
   });
 });
@@ -1426,15 +1673,20 @@ app.post('/api/admin/unlock', requireAuth, (req, res) => {
 
 app.get('/api/bootstrap', (req, res) => {
   const session = getOptionalSession(req);
-  const alertRows = alerts.slice(0, 20).map((a) => {
-    const p = providers.get(a.provider_id);
+  const alertRows = alerts.slice(0, 30).map((a) => {
+    const p = a.provider_id ? providers.get(a.provider_id) : undefined;
     return {
       id: a.id,
-      provider_id: a.provider_id,
+      provider_id: a.provider_id || 0,
+      provider_user_id: a.provider_user_id || null,
+      alert_type: a.alert_type || 'activity',
+      is_global: Boolean(a.is_global),
       message: a.message,
+      service_name: a.service_name || '',
+      offer_price: typeof a.offer_price === 'number' ? a.offer_price : null,
       time_label: a.time_label,
-      provider_name: p?.name || 'Provider',
-      provider_initials: p?.initials || 'PA',
+      provider_name: p?.name || a.provider_name || 'Provider',
+      provider_initials: p?.initials || a.provider_initials || 'PA',
     };
   });
 
@@ -1522,33 +1774,34 @@ app.get('/api/bootstrap', (req, res) => {
           }))
       : [];
 
-  const nearbyCustomers =
-    userLocationOn && mySubscribed
-      ? Array.from(users.values())
-          .filter(
-            (u) =>
-              u.role === 'public' &&
-              u.locationOn &&
-              !u.discreet &&
-              !u.invisible &&
-              u.id !== session.userId
-          )
-          .map((c) => {
-            const dist = Math.round(haversineMeters(userLat, userLng, c.lat ?? NAIROBI_CENTER.lat, c.lng ?? NAIROBI_CENTER.lng));
-            return {
-              id: c.id,
-              name: c.username,
-              initials: makeInitials(c.username),
-              distanceM: dist,
-              lat: c.lat ?? NAIROBI_CENTER.lat,
-              lng: c.lng ?? NAIROBI_CENTER.lng,
-              revealPhone: Boolean(c.revealPhone),
-              phone: c.revealPhone && c.phone ? c.phone : null,
-            };
-          })
-          .filter((c) => c.distanceM <= 100 || c.id.startsWith('pub-seed-'))
-          .slice(0, 15)
-      : [];
+  const nearbyCustomers = Array.from(users.values())
+    .filter(
+      (u) =>
+        u.role === 'public' &&
+        (u.locationOn || u.id.startsWith('pub-seed-')) &&
+        !u.discreet &&
+        !u.invisible &&
+        u.id !== session.userId
+    )
+    .map((c) => {
+      const dist = Math.round(
+        haversineMeters(userLat, userLng, c.lat ?? NAIROBI_CENTER.lat, c.lng ?? NAIROBI_CENTER.lng)
+      );
+      return {
+        id: c.id,
+        name: c.username,
+        initials: makeInitials(c.username),
+        distanceM: dist,
+        lat: c.lat ?? NAIROBI_CENTER.lat,
+        lng: c.lng ?? NAIROBI_CENTER.lng,
+        revealPhone: Boolean(c.revealPhone),
+        phone: c.revealPhone && c.phone ? c.phone : null,
+        wantedService: String(c.wantedService || ''),
+        proposedPrice: typeof c.proposedPrice === 'number' && c.proposedPrice > 0 ? c.proposedPrice : null,
+      };
+    })
+    .filter((c) => !userLocationOn || c.distanceM <= 100 || c.id.startsWith('pub-seed-'))
+    .slice(0, 15);
 
   const myDeposits = deposits.filter((d) => d.userId === session.userId).slice(0, 15);
   const myNotifs = notifications.filter((n) => n.userId === session.userId).slice(0, 30);
@@ -1563,21 +1816,38 @@ app.get('/api/bootstrap', (req, res) => {
     )
     .slice(0, 20);
 
-  const visibleProviders = userLocationOn
-    ? allSerialized.filter(
-        (p) =>
-          p.posted &&
-          p.subscribed &&
-          p.locationOn &&
-          !p.blacklisted &&
-          !providers.get(p.id)?.invisible &&
-          (p.d <= 100 || !p.userId)
-      )
-    : [];
+  // Anyone who signs up or logs in can see active posted/subscribed non-blacklisted service providers on the map
+  const visibleProviders = allSerialized.filter(
+    (p) =>
+      p.posted &&
+      p.subscribed &&
+      !p.blacklisted &&
+      !providers.get(p.id)?.invisible &&
+      (!userLocationOn || p.d <= 100 || !p.userId)
+  );
+
+  const recentChatsMap = new Map();
+  for (const m of messages) {
+    if (m.userId === session.userId) {
+      const p = providers.get(m.providerId);
+      if (p && !p.blacklisted && isProviderSubscribed(p)) {
+        recentChatsMap.set(p.id, {
+          providerId: p.id,
+          providerName: p.name,
+          providerInitials: p.initials,
+          lastSender: m.sender,
+          lastMessage: m.body,
+          createdAt: m.createdAt,
+        });
+      }
+    }
+  }
+  const recentChats = Array.from(recentChatsMap.values()).sort((a, b) => b.createdAt - a.createdAt);
 
   res.json({
     providers: visibleProviders,
     alerts: alertRows,
+    recentChats,
     user: {
       id: session.userId,
       name: session.username,
@@ -1591,6 +1861,8 @@ app.get('/api/bootstrap', (req, res) => {
       appearOnMap: !Boolean(userRow?.discreet || userInvisible),
       revealPhone: Boolean(userRow?.revealPhone),
       phone: String(userRow?.phone || ''),
+      wantedService: String(userRow?.wantedService || ''),
+      proposedPrice: typeof userRow?.proposedPrice === 'number' ? userRow.proposedPrice : null,
       lat: userLat,
       lng: userLng,
     },
@@ -1689,6 +1961,8 @@ app.post('/api/providers/profile', (req, res) => {
 
   const {
     name,
+    age,
+    tribeOrRace,
     about,
     gender,
     sexualOrientation,
@@ -1753,6 +2027,16 @@ app.post('/api/providers/profile', (req, res) => {
     issuedToken = signToken(session);
   }
 
+  let parsedAge = null;
+  if (age !== undefined && age !== null && String(age).trim() !== '') {
+    const nAge = Math.floor(Number(age));
+    if (!Number.isFinite(nAge) || nAge < 18 || nAge > 99) {
+      res.status(400).json({ error: 'Service providers must be 18 years or older (18 - 99)' });
+      return;
+    }
+    parsedAge = nAge;
+  }
+  const cleanTribeOrRace = typeof tribeOrRace === 'string' ? tribeOrRace.trim().slice(0, 60) : '';
   const cleanAbout = typeof about === 'string' ? about.trim().slice(0, 500) : '';
   const cleanGender = typeof gender === 'string' && gender.trim() ? gender.trim() : 'Prefer not to say';
   const cleanOrientation =
@@ -1811,6 +2095,8 @@ app.post('/api/providers/profile', (req, res) => {
       name: cleanName,
       initials,
       trade: cleanTrade,
+      age: parsedAge,
+      tribeOrRace: cleanTribeOrRace,
       bio: cleanAbout,
       about: cleanAbout,
       gender: cleanGender,
@@ -1846,6 +2132,8 @@ app.post('/api/providers/profile', (req, res) => {
       name: cleanName,
       initials,
       trade: cleanTrade,
+      age: parsedAge,
+      tribeOrRace: cleanTribeOrRace,
       distanceM,
       angle,
       lat: coords.lat,
@@ -1928,6 +2216,28 @@ app.post('/api/providers/profile', (req, res) => {
       'Activate your subscription',
       'Deposit KES 250 via M-Pesa in your Wallet (or use gifted coins), subscribe, and click POST to appear on the map & service provider list.'
     );
+
+    // Link existing newcomer alert (if sent at registration) or broadcast newcomer alert to all public users
+    let linkedExistingAlert = false;
+    for (const a of alerts) {
+      if (a.alert_type === 'newcomer' && a.provider_user_id === session.userId) {
+        a.provider_id = newId;
+        a.provider_name = cleanName;
+        a.provider_initials = initials;
+        linkedExistingAlert = true;
+      }
+    }
+    if (!userRow.newcomerAlertSent && !linkedExistingAlert) {
+      userRow.newcomerAlertSent = true;
+      broadcastAlertToPublicUsers({
+        providerId: newId,
+        providerUserId: session.userId,
+        providerName: cleanName,
+        providerInitials: initials,
+        alertType: 'newcomer',
+        message: `is a new service provider on PopApp (${cleanTrade} in ${cleanCity})!`,
+      });
+    }
   }
 
   const serialized = serializeProvider(savedRow, true);
@@ -1950,6 +2260,8 @@ app.post('/api/providers/profile', (req, res) => {
             appearOnMap: !Boolean(userRow.discreet || userRow.invisible),
             revealPhone: Boolean(userRow.revealPhone),
             phone: String(userRow.phone || ''),
+            wantedService: String(userRow.wantedService || ''),
+            proposedPrice: typeof userRow.proposedPrice === 'number' ? userRow.proposedPrice : null,
             lat: userRow.lat ?? NAIROBI_CENTER.lat,
             lng: userRow.lng ?? NAIROBI_CENTER.lng,
           },
@@ -2229,6 +2541,52 @@ app.post('/api/providers/live', requireAuth, (req, res) => {
   res.json({ live: Boolean(live) });
 });
 
+app.post('/api/providers/marketing-alert', requireAuth, (req, res) => {
+  const session = req.session;
+  const myProvider = findProviderByUserId(session.userId);
+  if (!myProvider) {
+    res.status(400).json({ error: 'Set up your service provider profile first' });
+    return;
+  }
+  if (myProvider.blacklisted) {
+    res.status(403).json({ error: 'Your account is blacklisted by admin.' });
+    return;
+  }
+  if (!isProviderSubscribed(myProvider)) {
+    res.status(403).json({ error: 'Subscribe first (KES 250) to send marketing alerts.' });
+    return;
+  }
+
+  const { message, serviceName, offerPrice } = req.body || {};
+  const cleanMsg = typeof message === 'string' ? message.trim().slice(0, 180) : '';
+  if (cleanMsg.length < 3) {
+    res.status(400).json({ error: 'Enter a short promotional message (at least 3 characters)' });
+    return;
+  }
+
+  const cleanSvc = typeof serviceName === 'string' ? serviceName.trim().slice(0, 60) : '';
+  let cleanPrice = null;
+  if (offerPrice !== undefined && offerPrice !== null && String(offerPrice).trim() !== '') {
+    const n = Math.round(Number(offerPrice));
+    if (Number.isFinite(n) && n >= 50 && n <= 1000000) {
+      cleanPrice = n;
+    }
+  }
+
+  const alertObj = broadcastAlertToPublicUsers({
+    providerId: myProvider.id,
+    providerUserId: session.userId,
+    providerName: myProvider.name,
+    providerInitials: myProvider.initials,
+    alertType: 'marketing',
+    message: cleanMsg,
+    serviceName: cleanSvc,
+    offerPrice: cleanPrice,
+  });
+
+  res.status(201).json({ ok: true, alert: alertObj });
+});
+
 app.post('/api/provider/offer', requireAuth, (req, res) => {
   const session = req.session;
   const { customerUserId, serviceName, price, message } = req.body || {};
@@ -2290,7 +2648,8 @@ app.post('/api/provider/offer', requireAuth, (req, res) => {
     createdAt: now,
   });
 
-  broadcast('chat:message', { userId: targetCustomer.id, providerId: myProvider.id, message: ['p', cleanMsg] });
+  broadcast('chat:message', { userId: targetCustomer.id, providerId: myProvider.id, message: ['p', cleanMsg] }, { userId: targetCustomer.id });
+  broadcast('chat:message', { userId: targetCustomer.id, providerId: myProvider.id, message: ['p', cleanMsg] }, { userId: session.userId });
   broadcast('offer:created', { offerId, customerUserId: targetCustomer.id }, { userId: targetCustomer.id });
   res.status(201).json({ ok: true, offerId });
 });
@@ -2318,7 +2677,7 @@ app.post('/api/provider/chat/:customerUserId', requireAuth, (req, res) => {
   const session = req.session;
   const customerUserId = String(req.params.customerUserId);
   const { body } = req.body || {};
-  const clean = typeof body === 'string' ? body.trim() : '';
+  const clean = typeof body === 'string' ? body.trim().slice(0, 500) : '';
 
   const myProvider = findProviderByUserId(session.userId);
   if (!myProvider) {
@@ -2342,7 +2701,8 @@ app.post('/api/provider/chat/:customerUserId', requireAuth, (req, res) => {
     body: clean,
     createdAt: Date.now(),
   });
-  broadcast('chat:message', { userId: customerUserId, providerId: myProvider.id, message: ['p', clean] });
+  broadcast('chat:message', { userId: customerUserId, providerId: myProvider.id, providerName: myProvider.name, message: ['p', clean] }, { userId: customerUserId });
+  broadcast('chat:message', { userId: customerUserId, providerId: myProvider.id, providerName: myProvider.name, message: ['p', clean] }, { userId: session.userId });
   res.status(201).json({ message: ['p', clean] });
 });
 
@@ -2350,7 +2710,14 @@ app.get('/api/chat/:providerId', requireAuth, (req, res) => {
   const providerId = Number(req.params.providerId);
   const userId = req.session.userId;
   const provider = providers.get(providerId);
-  if (!Number.isInteger(providerId) || !provider || provider.blacklisted || !provider.posted || !isProviderSubscribed(provider)) {
+  const hasExistingThread = messages.some((m) => m.userId === userId && m.providerId === providerId);
+  if (
+    !Number.isInteger(providerId) ||
+    !provider ||
+    provider.blacklisted ||
+    !isProviderSubscribed(provider) ||
+    (!provider.posted && !hasExistingThread)
+  ) {
     res.status(403).json({ error: 'Chat is unavailable for this provider.' });
     return;
   }
@@ -2376,7 +2743,7 @@ app.post('/api/chat/:providerId', requireAuth, (req, res) => {
   const providerId = Number(req.params.providerId);
   const userId = req.session.userId;
   const { body } = req.body || {};
-  const clean = typeof body === 'string' ? body.trim() : '';
+  const clean = typeof body === 'string' ? body.trim().slice(0, 500) : '';
 
   if (!Number.isInteger(providerId) || !clean) {
     res.status(400).json({ error: 'Invalid message' });
@@ -2384,7 +2751,13 @@ app.post('/api/chat/:providerId', requireAuth, (req, res) => {
   }
 
   const provider = providers.get(providerId);
-  if (!provider || provider.blacklisted || !provider.posted || !isProviderSubscribed(provider)) {
+  const hasExistingThread = messages.some((m) => m.userId === userId && m.providerId === providerId);
+  if (
+    !provider ||
+    provider.blacklisted ||
+    !isProviderSubscribed(provider) ||
+    (!provider.posted && !hasExistingThread)
+  ) {
     res.status(403).json({ error: 'Chat is unavailable for this provider.' });
     return;
   }
@@ -2397,7 +2770,10 @@ app.post('/api/chat/:providerId', requireAuth, (req, res) => {
     body: clean,
     createdAt: Date.now(),
   });
-  broadcast('chat:message', { userId, providerId, message: ['u', clean] });
+  broadcast('chat:message', { userId, providerId, message: ['u', clean] }, { userId });
+  if (provider.userId) {
+    broadcast('chat:message', { userId, providerId, message: ['u', clean] }, { userId: provider.userId });
+  }
   res.status(201).json({ message: ['u', clean] });
 });
 
@@ -2628,9 +3004,16 @@ app.post('/api/wallet/subscribe', requireAuth, (req, res) => {
     res.status(400).json({ error: 'Complete your provider profile first' });
     return;
   }
-  if (myProvider.walletBalance < SUBSCRIPTION_COST) {
+  const currentBalance = Number(myProvider.walletBalance || 0);
+  if (currentBalance <= 0) {
     res.status(400).json({
-      error: `Insufficient wallet balance. Deposit or collect at least KES ${SUBSCRIPTION_COST} first.`,
+      error: `Your wallet balance is 0. Please top up or deposit at least KES ${SUBSCRIPTION_COST} in your wallet to proceed.`,
+    });
+    return;
+  }
+  if (currentBalance < SUBSCRIPTION_COST) {
+    res.status(400).json({
+      error: `Insufficient wallet balance (${currentBalance} Coins). Please top up or deposit at least KES ${SUBSCRIPTION_COST} in your wallet to proceed.`,
     });
     return;
   }
@@ -2704,11 +3087,15 @@ app.post('/api/rewards', requireAuth, (req, res) => {
 
   const currentCoins = Number(sender.coinBalance || 0);
   if (currentCoins <= 0) {
-    res.status(400).json({ error: 'You have 0 Coins in your wallet. Deposit via M-Pesa first.' });
+    res.status(400).json({
+      error: 'Your wallet balance is 0 Coins. Please top up or deposit funds in your wallet to proceed.',
+    });
     return;
   }
   if (currentCoins < parsedCoins) {
-    res.status(400).json({ error: `Insufficient coins. You have ${currentCoins} Coins in your wallet.` });
+    res.status(400).json({
+      error: `Insufficient coins (${currentCoins} Coins in wallet, need ${parsedCoins} Coins). Please top up or deposit funds in your wallet to proceed.`,
+    });
     return;
   }
 
@@ -2796,9 +3183,15 @@ app.post('/api/live-shows/:providerId/pay', requireAuth, (req, res) => {
   const providerNetCoins = grossCoins - adminCoins; // 30 * parsedMinutes
 
   const currentCoins = Number(sender.coinBalance || 0);
+  if (currentCoins <= 0) {
+    res.status(400).json({
+      error: 'Your wallet balance is 0 Coins. Please top up or deposit funds in your wallet to proceed.',
+    });
+    return;
+  }
   if (currentCoins < grossCoins) {
     res.status(400).json({
-      error: `Insufficient coins. Watching costs 50 Coins/min (${grossCoins} Coins needed; you have ${currentCoins} Coins).`,
+      error: `Insufficient coins. Watching costs 50 Coins/min (${grossCoins} Coins needed; you have ${currentCoins} Coins). Please top up or deposit funds in your wallet to proceed.`,
     });
     return;
   }
@@ -2885,9 +3278,16 @@ app.post('/api/wallet/withdraw', requireAuth, (req, res) => {
     res.status(400).json({ error: 'Enter a valid M-Pesa phone number for cash withdrawal' });
     return;
   }
-  if (myProvider.walletBalance < parsedAmount) {
+  const currentBalance = Number(myProvider.walletBalance || 0);
+  if (currentBalance <= 0) {
     res.status(400).json({
-      error: `Insufficient wallet balance. Available: KES ${myProvider.walletBalance} (${myProvider.walletBalance} Coins).`,
+      error: 'Your wallet balance is 0. Please deposit funds or collect coins first.',
+    });
+    return;
+  }
+  if (currentBalance < parsedAmount) {
+    res.status(400).json({
+      error: `Insufficient wallet balance. Available: KES ${currentBalance} (${currentBalance} Coins).`,
     });
     return;
   }

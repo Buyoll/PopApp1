@@ -615,6 +615,7 @@ input:focus-visible {
 .ml-user-pin.role-provider {
   background: #FE2C55;
   border-color: #FFFFFF;
+  cursor: pointer;
 }
 
 .ml-user-pin.role-provider.on {
@@ -661,11 +662,13 @@ input:focus-visible {
 .ml-nearby-pin {
   width: 16px;
   height: 16px;
+  padding: 0;
   border-radius: 50%;
   background: #FE2C55;
   border: 2.5px solid #FFFFFF;
   box-shadow: 0 0 0 6px rgba(254, 44, 85, 0.28);
   transition: transform 0.3s linear;
+  cursor: pointer;
 }
 
 .ml-nearby-pin.public-pin {

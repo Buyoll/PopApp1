@@ -25,6 +25,8 @@ interface Provider {
   n: string;
   i: string;
   t: string;
+  age?: number | null;
+  tribeOrRace?: string;
   d: number;
   a: number;
   lat: number;
@@ -72,7 +74,12 @@ interface Provider {
 interface AlertItem {
   id: number;
   provider_id: number;
+  provider_user_id?: string | null;
+  alert_type?: 'newcomer' | 'marketing' | 'activity';
+  is_global?: boolean;
   message: string;
+  service_name?: string;
+  offer_price?: number | null;
   time_label: string;
   provider_name: string;
   provider_initials: string;
@@ -89,12 +96,31 @@ interface OfferItem {
   provider_initials: string;
 }
 
+interface RecentChatItem {
+  providerId: number;
+  providerName: string;
+  providerInitials: string;
+  lastSender: string;
+  lastMessage: string;
+  createdAt: number;
+}
+
 interface ProviderNotification {
   id: number;
   title: string;
   body: string;
   is_read: number;
   created_at: number;
+  alertType?: string;
+  customerUserId?: string;
+  customerName?: string;
+  customerInitials?: string;
+  customerPhone?: string | null;
+  distanceM?: number;
+  wantedService?: string;
+  proposedPrice?: number | null;
+  lat?: number;
+  lng?: number;
 }
 
 interface MyDepositItem {
@@ -246,6 +272,8 @@ interface UserSession {
   appearOnMap?: boolean;
   revealPhone?: boolean;
   phone?: string;
+  wantedService?: string;
+  proposedPrice?: number | null;
   lat?: number;
   lng?: number;
 }
@@ -285,6 +313,13 @@ function isSafeExternalHttpUrl(raw?: string): boolean {
   } catch {
     return false;
   }
+}
+
+function sanitizeTelHref(phone?: string | null): string | null {
+  if (!phone || typeof phone !== 'string') return null;
+  const cleaned = phone.replace(/[^\d+]/g, '');
+  if (cleaned.replace(/\D/g, '').length < 7) return null;
+  return `tel:${cleaned}`;
 }
 
 function calcHaversineMeters(lat1: number, lng1: number, lat2: number, lng2: number): number {
@@ -343,6 +378,7 @@ export default function App() {
   const [likedIds, setLikedIds] = useState<number[]>([]);
   const [activity, setActivity] = useState<ActivityItem[]>([]);
   const [incomingOffers, setIncomingOffers] = useState<OfferItem[]>([]);
+  const [recentChats, setRecentChats] = useState<RecentChatItem[]>([]);
   const [nearbyCustomers, setNearbyCustomers] = useState<MapCustomer[]>([]);
   const [notifications, setNotifications] = useState<ProviderNotification[]>([]);
   const [myDeposits, setMyDeposits] = useState<MyDepositItem[]>([]);
@@ -442,8 +478,14 @@ export default function App() {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
 
+  // Age disclaimer gate before login
+  const [ageVerified, setAgeVerified] = useState(false);
+  const [under18Blocked, setUnder18Blocked] = useState(false);
+
   // Provider setup form state
   const [pn, setPn] = useState('');
+  const [providerAge, setProviderAge] = useState('');
+  const [providerTribeOrRace, setProviderTribeOrRace] = useState('');
   const [about, setAbout] = useState('');
   const [gender, setGender] = useState('Woman');
   const [sexualOrientation, setSexualOrientation] = useState('Straight');
@@ -478,15 +520,23 @@ export default function App() {
   const [withdrawAmount, setWithdrawAmount] = useState('250');
   const [withdrawPhone, setWithdrawPhone] = useState('');
 
-  // Public coin reward, privacy phone draft & Live Cum Show overlay state
+  // Public coin reward, privacy phone/service/price drafts & Pin Modal state
   const [publicPhoneDraft, setPublicPhoneDraft] = useState('');
+  const [publicWantedServiceDraft, setPublicWantedServiceDraft] = useState('');
+  const [publicProposedPriceDraft, setPublicProposedPriceDraft] = useState('');
   const [publicSettingsOpen, setPublicSettingsOpen] = useState(true);
   const [pinModalProviderId, setPinModalProviderId] = useState<number | null>(null);
+  const [pinModalFallbackProvider, setPinModalFallbackProvider] = useState<Provider | null>(null);
   const [pinModalCustomer, setPinModalCustomer] = useState<MapCustomer | null>(null);
   const [rewardCoins, setRewardCoins] = useState('50');
   const [rewardMessage, setRewardMessage] = useState('');
   const [liveShowMinutes, setLiveShowMinutes] = useState(1);
   const [showClockNow, setShowClockNow] = useState(() => Date.now());
+  const [marketingDraft, setMarketingDraft] = useState('');
+  const [chatModalCustomer, setChatModalCustomer] = useState<MapCustomer | null>(null);
+  const [chatModalProvider, setChatModalProvider] = useState<Provider | null>(null);
+  const [modalChatMsgs, setModalChatMsgs] = useState<[string, string][]>([]);
+  const [modalChatDraft, setModalChatDraft] = useState('');
 
   const [toastMsg, setToastMsg] = useState('');
   const [toastOn, setToastOn] = useState(false);
@@ -496,6 +546,8 @@ export default function App() {
   const searchTimerRef = useRef<number | null>(null);
   const sheetRef = useRef<HTMLDivElement | null>(null);
   const msgInputRef = useRef<HTMLInputElement | null>(null);
+  const modalChatListRef = useRef<HTMLDivElement | null>(null);
+  const modalChatInputRef = useRef<HTMLInputElement | null>(null);
   const photoInputRef = useRef<HTMLInputElement | null>(null);
   const setupPhotoInputRef = useRef<HTMLInputElement | null>(null);
   const socketRef = useRef<Socket | null>(null);
@@ -504,6 +556,8 @@ export default function App() {
   const providersRef = useRef<Provider[]>(providers);
   const selectedIndexRef = useRef<number>(selectedIndex);
   const selectedCustomerRef = useRef<MapCustomer | null>(selectedCustomer);
+  const chatModalCustomerRef = useRef<MapCustomer | null>(chatModalCustomer);
+  const chatModalProviderRef = useRef<Provider | null>(chatModalProvider);
   const tokenRef = useRef<string | null>(token);
 
   useEffect(() => {
@@ -525,6 +579,14 @@ export default function App() {
   useEffect(() => {
     selectedCustomerRef.current = selectedCustomer;
   }, [selectedCustomer]);
+
+  useEffect(() => {
+    chatModalCustomerRef.current = chatModalCustomer;
+  }, [chatModalCustomer]);
+
+  useEffect(() => {
+    chatModalProviderRef.current = chatModalProvider;
+  }, [chatModalProvider]);
 
   useEffect(() => {
     tokenRef.current = token;
@@ -571,6 +633,7 @@ export default function App() {
           likedIds?: number[];
           activity?: ActivityItem[];
           incomingOffers?: OfferItem[];
+          recentChats?: RecentChatItem[];
           nearbyCustomers?: MapCustomer[];
           notifications?: ProviderNotification[];
           myDeposits?: MyDepositItem[];
@@ -587,10 +650,17 @@ export default function App() {
           if (typeof data.user.phone === 'string') {
             setPublicPhoneDraft((prev) => prev || data.user!.phone || '');
           }
+          if (typeof data.user.wantedService === 'string') {
+            setPublicWantedServiceDraft((prev) => prev || data.user!.wantedService || '');
+          }
+          if (typeof data.user.proposedPrice === 'number' && data.user.proposedPrice > 0) {
+            setPublicProposedPriceDraft((prev) => prev || String(data.user!.proposedPrice));
+          }
           setFollowedIds(data.followedIds || []);
           setLikedIds(data.likedIds || []);
           setActivity(data.activity || []);
           setIncomingOffers(data.incomingOffers || []);
+          setRecentChats(data.recentChats || []);
           setNearbyCustomers(data.nearbyCustomers || []);
           setNotifications(data.notifications || []);
           setMyDeposits(data.myDeposits || []);
@@ -716,7 +786,8 @@ export default function App() {
           msg.type === 'banking:updated' ||
           msg.type === 'presence:updated' ||
           msg.type === 'offer:created' ||
-          msg.type === 'notification:new'
+          msg.type === 'notification:new' ||
+          msg.type === 'alert:new'
         ) {
           refreshBootstrap();
           if (userRef.current?.adminUnlocked) {
@@ -726,9 +797,18 @@ export default function App() {
             const note = msg.data as { title?: string };
             if (note.title) toast(note.title);
           }
+          if (msg.type === 'alert:new' && userRef.current?.role === 'public') {
+            const alertNote = msg.data as { title?: string };
+            if (alertNote.title) toast(alertNote.title);
+          }
         }
         if (msg.type === 'chat:message') {
-          const payload = msg.data as { userId: string; providerId: number; message: [string, string] };
+          const payload = msg.data as {
+            userId: string;
+            providerId: number;
+            providerName?: string;
+            message: [string, string];
+          };
           const currentProv = providersRef.current[selectedIndexRef.current];
           if (
             userRef.current &&
@@ -747,6 +827,29 @@ export default function App() {
           }
           if (
             userRef.current &&
+            userRef.current.role === 'public' &&
+            payload.userId === userRef.current.id &&
+            chatModalProviderRef.current &&
+            payload.providerId === chatModalProviderRef.current.id
+          ) {
+            setModalChatMsgs((prev) => {
+              const last = prev[prev.length - 1];
+              if (last && last[0] === payload.message[0] && last[1] === payload.message[1]) {
+                return prev;
+              }
+              return [...prev, payload.message];
+            });
+          } else if (
+            userRef.current &&
+            userRef.current.role === 'public' &&
+            payload.userId === userRef.current.id &&
+            payload.message?.[0] === 'p'
+          ) {
+            toast(`${payload.providerName || 'Provider'}: ${payload.message[1]}`);
+            refreshBootstrap();
+          }
+          if (
+            userRef.current &&
             userRef.current.role === 'provider' &&
             selectedCustomerRef.current &&
             payload.userId === selectedCustomerRef.current.id
@@ -758,6 +861,26 @@ export default function App() {
               }
               return [...prev, payload.message];
             });
+          }
+          if (
+            userRef.current &&
+            userRef.current.role === 'provider' &&
+            chatModalCustomerRef.current &&
+            payload.userId === chatModalCustomerRef.current.id
+          ) {
+            setModalChatMsgs((prev) => {
+              const last = prev[prev.length - 1];
+              if (last && last[0] === payload.message[0] && last[1] === payload.message[1]) {
+                return prev;
+              }
+              return [...prev, payload.message];
+            });
+          } else if (
+            userRef.current &&
+            userRef.current.role === 'provider' &&
+            payload.message?.[0] === 'u'
+          ) {
+            toast(`New message from public user: ${payload.message[1]}`);
           }
         }
       } catch {
@@ -814,8 +937,13 @@ export default function App() {
   const activeRole: Role = user ? user.role : 'public';
   const currentProvider = providers[selectedIndex] || providers[0];
   const pinModalProvider = useMemo(
-    () => (pinModalProviderId !== null ? providers.find((p) => p.id === pinModalProviderId) || null : null),
-    [providers, pinModalProviderId]
+    () =>
+      pinModalProviderId !== null
+        ? providers.find((p) => p.id === pinModalProviderId) ||
+          (myProviderProfile && myProviderProfile.id === pinModalProviderId ? myProviderProfile : null) ||
+          pinModalFallbackProvider
+        : pinModalFallbackProvider,
+    [providers, pinModalProviderId, myProviderProfile, pinModalFallbackProvider]
   );
 
   // When a service provider's subscription is expired, force tab to Wallet or Notifications
@@ -848,10 +976,13 @@ export default function App() {
     );
   }, [providers, query]);
 
-  const followedAlerts = useMemo(() => {
-    if (!followedIds.length) return [];
-    return alerts.filter((a) => followedIds.includes(a.provider_id));
-  }, [alerts, followedIds]);
+  const publicAlerts = useMemo(
+    () =>
+      alerts.filter(
+        (a) => a.is_global || (followedIds.length > 0 && followedIds.includes(a.provider_id))
+      ),
+    [alerts, followedIds]
+  );
 
   const unreadNotifCount = useMemo(
     () => notifications.filter((n) => !n.is_read).length,
@@ -880,7 +1011,12 @@ export default function App() {
     setStage('home');
     setOverlay(null);
     setPinModalProviderId(null);
+    setPinModalFallbackProvider(null);
     setPinModalCustomer(null);
+    setChatModalCustomer(null);
+    setChatModalProvider(null);
+    setModalChatMsgs([]);
+    setModalChatDraft('');
     setMsgs([]);
     setRouteVisible(false);
     setRouteCoords([]);
@@ -1007,6 +1143,10 @@ export default function App() {
   );
 
   const handleAuthSubmit = async () => {
+    if (!ageVerified) {
+      toast('Confirm that you are 18 years or older to proceed');
+      return;
+    }
     const cleanUser = username.trim();
     if (!cleanUser || !password) {
       toast('Enter a username and password');
@@ -1024,6 +1164,7 @@ export default function App() {
       setTab('home');
       setPublicSettingsOpen(true);
       setPinModalProviderId(null);
+      setPinModalFallbackProvider(null);
       setPinModalCustomer(null);
       setPassword('');
       await refreshBootstrap(data.token);
@@ -1046,11 +1187,15 @@ export default function App() {
     setMyProviderProfile(null);
     setSelectedCustomer(null);
     setPublicSettingsOpen(true);
+    setAgeVerified(false);
+    setUnder18Blocked(false);
     setAdminStatus({ configured: false, unlocked: false });
     setTab('home');
     setUsername('');
     setPassword('');
     setPublicPhoneDraft('');
+    setPublicWantedServiceDraft('');
+    setPublicProposedPriceDraft('');
     toast('Logged out');
   };
 
@@ -1124,6 +1269,10 @@ export default function App() {
   };
 
   const handleCycleRole = async () => {
+    if (!user && !ageVerified) {
+      toast('Please confirm you are 18 years or older first');
+      return;
+    }
     try {
       if (!user || !token) {
         const guest = await apiFetch<{ token: string; user: UserSession }>('/api/auth/guest', {
@@ -1157,6 +1306,10 @@ export default function App() {
   };
 
   const handleOpenAdminHeader = async () => {
+    if (!user && !ageVerified) {
+      toast('Please confirm you are 18 years or older first');
+      return;
+    }
     try {
       let activeTok = token;
       let baseUser = user;
@@ -1262,20 +1415,27 @@ export default function App() {
     }
   };
 
-  const handleOpenChat = async () => {
-    if (!currentProvider) return;
-    if (!currentProvider.subscribed) {
+  const handleOpenProviderChatModal = async (targetProvider: Provider) => {
+    if (!targetProvider.subscribed) {
       toast('Provider subscription expired. Chat is unavailable.');
       return;
     }
-    setOverlay('chat');
+    setChatModalCustomer(null);
+    setChatModalProvider(targetProvider);
+    setModalChatMsgs([]);
+    setModalChatDraft('');
     try {
-      const data = await apiFetch<{ messages: [string, string][] }>(`/api/chat/${currentProvider.id}`);
-      setMsgs(data.messages);
+      const data = await apiFetch<{ messages: [string, string][] }>(`/api/chat/${targetProvider.id}`);
+      setModalChatMsgs(data.messages);
     } catch (err) {
       toast(err instanceof Error ? err.message : 'Chat unavailable');
-      setOverlay(null);
+      setChatModalProvider(null);
     }
+  };
+
+  const handleOpenChat = async () => {
+    if (!currentProvider) return;
+    await handleOpenProviderChatModal(currentProvider);
   };
 
   const handleSendChat = async () => {
@@ -1299,12 +1459,15 @@ export default function App() {
       return;
     }
     setSelectedCustomer(customer);
-    setOverlay('cust_chat');
+    setChatModalProvider(null);
+    setChatModalCustomer(customer);
+    setModalChatMsgs([]);
+    setModalChatDraft('');
     try {
       const data = await apiFetch<{ messages: [string, string][] }>(`/api/provider/chat/${customer.id}`);
-      setMsgs(data.messages);
+      setModalChatMsgs(data.messages);
     } catch {
-      setMsgs([]);
+      setModalChatMsgs([]);
     }
   };
 
@@ -1320,6 +1483,36 @@ export default function App() {
       });
     } catch (err) {
       toast(err instanceof Error ? err.message : 'Could not send message');
+    }
+  };
+
+  const handleSendModalChat = async () => {
+    const clean = modalChatDraft.trim();
+    if (!clean) return;
+    if (chatModalCustomer) {
+      setModalChatDraft('');
+      setModalChatMsgs((prev) => [...prev, ['p', clean]]);
+      try {
+        await apiFetch(`/api/provider/chat/${chatModalCustomer.id}`, {
+          method: 'POST',
+          body: JSON.stringify({ body: clean }),
+        });
+      } catch (err) {
+        toast(err instanceof Error ? err.message : 'Could not send message');
+      }
+      return;
+    }
+    if (chatModalProvider) {
+      setModalChatDraft('');
+      setModalChatMsgs((prev) => [...prev, ['u', clean]]);
+      try {
+        await apiFetch(`/api/chat/${chatModalProvider.id}`, {
+          method: 'POST',
+          body: JSON.stringify({ body: clean }),
+        });
+      } catch (err) {
+        toast(err instanceof Error ? err.message : 'Message failed');
+      }
     }
   };
 
@@ -1352,6 +1545,15 @@ export default function App() {
       }
     }
   }, [overlay, msgs.length]);
+
+  useEffect(() => {
+    if (chatModalCustomer || chatModalProvider) {
+      modalChatInputRef.current?.focus();
+      if (modalChatListRef.current) {
+        modalChatListRef.current.scrollTop = modalChatListRef.current.scrollHeight;
+      }
+    }
+  }, [chatModalCustomer, chatModalProvider, modalChatMsgs.length]);
 
   const handleRequestOrder = async () => {
     if (!currentProvider || !token) return;
@@ -1449,6 +1651,13 @@ export default function App() {
   };
 
   const handleSaveProfile = async () => {
+    if (providerAge.trim()) {
+      const parsedAge = Math.floor(Number(providerAge));
+      if (!Number.isFinite(parsedAge) || parsedAge < 18 || parsedAge > 99) {
+        toast('Service providers must be 18 years or older (18 - 99)');
+        return;
+      }
+    }
     try {
       const parsedCities = city
         .split(/[,;\n]+/)
@@ -1463,6 +1672,8 @@ export default function App() {
         method: 'POST',
         body: JSON.stringify({
           name: pn.trim(),
+          age: providerAge.trim() ? Math.floor(Number(providerAge)) : null,
+          tribeOrRace: providerTribeOrRace.trim(),
           about: about.trim().slice(0, 500),
           gender,
           sexualOrientation,
@@ -1517,12 +1728,35 @@ export default function App() {
     }
   };
 
+  const handleSendMarketingAlert = async () => {
+    const clean = marketingDraft.trim();
+    if (clean.length < 3) {
+      toast('Enter a short marketing message (at least 3 characters)');
+      return;
+    }
+    try {
+      await apiFetch('/api/providers/marketing-alert', {
+        method: 'POST',
+        body: JSON.stringify({ message: clean }),
+      });
+      setMarketingDraft('');
+      await refreshBootstrap();
+      toast('Marketing alert sent to all public users!');
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Could not send marketing alert');
+    }
+  };
+
   const handlePayLiveShow = async (minutesToBuy: number) => {
     if (!currentProvider) return;
     const cost = 50 * minutesToBuy;
-    const myCoins = user?.coinBalance ?? 0;
+    const myCoins = Number(user?.coinBalance ?? 0);
+    if (myCoins <= 0) {
+      toast('Your wallet is 0 Coins. Deposit funds in your wallet to watch Live Show.');
+      return;
+    }
     if (myCoins < cost) {
-      toast(`Insufficient coins. ${cost} Coins needed.`);
+      toast(`Insufficient coins (${myCoins} Coins). Top up ${cost} Coins in your wallet to proceed.`);
       return;
     }
     try {
@@ -1624,7 +1858,7 @@ export default function App() {
     const myCoins = Number(user.coinBalance || 0);
     const amount = Math.floor(Number(rewardCoins) || 0);
     if (myCoins <= 0) {
-      toast('You have 0 Coins. Deposit via M-Pesa in your Wallet first.');
+      toast('Your wallet is 0 Coins. Please deposit funds in your wallet to proceed.');
       return;
     }
     if (amount < 1) {
@@ -1632,7 +1866,7 @@ export default function App() {
       return;
     }
     if (amount > myCoins) {
-      toast(`You only have ${myCoins} Coins in your wallet`);
+      toast(`Insufficient coins (${myCoins} Coins). Please top up or deposit funds in your wallet to proceed.`);
       return;
     }
     try {
@@ -1703,6 +1937,17 @@ export default function App() {
   };
 
   const handleSubscribe = async () => {
+    const currentBalance = Number(providerDash.balance ?? 0);
+    if (currentBalance <= 0) {
+      toast('Your wallet is 0. Deposit funds in your wallet to subscribe.');
+      setTab('wal');
+      return;
+    }
+    if (currentBalance < 250) {
+      toast(`Insufficient wallet balance (${currentBalance} Coins). Deposit at least KES 250 in your wallet to proceed.`);
+      setTab('wal');
+      return;
+    }
     try {
       await apiFetch('/api/wallet/subscribe', { method: 'POST' });
       await refreshBootstrap();
@@ -1753,6 +1998,8 @@ export default function App() {
     discreet?: boolean;
     revealPhone?: boolean;
     phone?: string;
+    wantedService?: string;
+    proposedPrice?: number | null;
     locationOn?: boolean;
   }) => {
     if (!user) return;
@@ -1765,6 +2012,8 @@ export default function App() {
           appearOnMap: boolean;
           revealPhone: boolean;
           phone: string;
+          wantedService: string;
+          proposedPrice: number | null;
         };
       }>('/api/public/settings', {
         method: 'POST',
@@ -1786,6 +2035,12 @@ export default function App() {
 
   const handleSaveAndShowProviders = async () => {
     if (!user) return;
+    const cleanProposed = publicProposedPriceDraft.trim();
+    const parsedProposed = cleanProposed ? Math.round(Number(cleanProposed)) : null;
+    if (cleanProposed && (!Number.isFinite(parsedProposed) || (parsedProposed ?? 0) < 1)) {
+      toast('Enter a valid proposed price in KES');
+      return;
+    }
     const getQuickCoords = (): Promise<{ lat?: number; lng?: number }> =>
       new Promise((resolve) => {
         if (!('geolocation' in navigator)) {
@@ -1823,12 +2078,16 @@ export default function App() {
           appearOnMap: boolean;
           revealPhone: boolean;
           phone: string;
+          wantedService: string;
+          proposedPrice: number | null;
         };
       }>('/api/public/settings', {
         method: 'POST',
         body: JSON.stringify({
           phone: publicPhoneDraft,
           revealPhone: Boolean(user.revealPhone),
+          wantedService: publicWantedServiceDraft.trim(),
+          proposedPrice: parsedProposed,
           appearOnMap: !(user.discreet || user.invisible),
           discreet: Boolean(user.discreet || user.invisible),
           locationOn: true,
@@ -1930,7 +2189,7 @@ export default function App() {
               ]
         : [['home', 'Admin']];
 
-  const alertCount = followedAlerts.length + incomingOffers.length;
+  const alertCount = publicAlerts.length + incomingOffers.length + recentChats.length;
   const providerFirstName = ((myProviderProfile && myProviderProfile.n) || (user && user.name) || 'Friend')
     .split(' ')[0]
     .toUpperCase();
@@ -1939,6 +2198,7 @@ export default function App() {
     <div id="app">
       <div id="map">
         <LyftMap
+          isSignedIn={Boolean(user)}
           activeRole={activeRole}
           tab={tab}
           stage={stage}
@@ -1956,6 +2216,7 @@ export default function App() {
             setSelectedCustomer(c);
             setPinModalCustomer(c);
             setPinModalProviderId(null);
+            setPinModalFallbackProvider(null);
             setOverlay(null);
           }}
           selectedIndex={selectedIndex}
@@ -1966,6 +2227,7 @@ export default function App() {
             if (picked) {
               setSelectedIndex(idx);
               setPinModalProviderId(picked.id);
+              setPinModalFallbackProvider(null);
               setPinModalCustomer(null);
             }
           }}
@@ -1987,8 +2249,112 @@ export default function App() {
               lng: userLng,
               revealPhone: Boolean(user.revealPhone),
               phone: user.revealPhone && (user.phone || publicPhoneDraft) ? user.phone || publicPhoneDraft : null,
+              wantedService: user.wantedService || publicWantedServiceDraft || '',
+              proposedPrice:
+                typeof user.proposedPrice === 'number'
+                  ? user.proposedPrice
+                  : Number(publicProposedPriceDraft) || null,
             });
             setPinModalProviderId(null);
+            setPinModalFallbackProvider(null);
+          }}
+          onPickSelfProvider={() => {
+            if (!user || activeRole !== 'provider') return;
+            if (myProviderProfile) {
+              setPinModalProviderId(myProviderProfile.id);
+              setPinModalFallbackProvider(null);
+              setPinModalCustomer(null);
+            } else {
+              toast('Complete your provider profile first to preview your pin summary');
+            }
+          }}
+          onPickNearbyDot={(dotUser) => {
+            const isPub = dotUser.role === 'public' || dotUser.role === 'rider';
+            if (isPub) {
+              const matched = nearbyCustomers.find((c) => c.id === dotUser.userId);
+              if (matched) {
+                setSelectedCustomer(matched);
+                setPinModalCustomer(matched);
+              } else {
+                const name = dotUser.name || 'Public User';
+                const initials = dotUser.initials || 'PU';
+                setPinModalCustomer({
+                  id: dotUser.userId || dotUser.id,
+                  name,
+                  initials,
+                  distanceM: dotUser.distanceM ?? 0,
+                  lat: dotUser.lat,
+                  lng: dotUser.lng,
+                  revealPhone: Boolean(dotUser.revealPhone),
+                  phone: dotUser.revealPhone && dotUser.phone ? dotUser.phone : null,
+                  wantedService: dotUser.wantedService || '',
+                  proposedPrice: typeof dotUser.proposedPrice === 'number' ? dotUser.proposedPrice : null,
+                });
+              }
+              setPinModalProviderId(null);
+              setPinModalFallbackProvider(null);
+              return;
+            }
+            const matchedProv = providers.find(
+              (p) =>
+                (dotUser.providerId && p.id === dotUser.providerId) ||
+                (dotUser.userId && p.userId === dotUser.userId)
+            );
+            if (matchedProv) {
+              const idx = providers.findIndex((p) => p.id === matchedProv.id);
+              if (idx >= 0) setSelectedIndex(idx);
+              setPinModalProviderId(matchedProv.id);
+              setPinModalFallbackProvider(null);
+              setPinModalCustomer(null);
+            } else if (myProviderProfile && dotUser.userId === user?.id) {
+              setPinModalProviderId(myProviderProfile.id);
+              setPinModalFallbackProvider(null);
+              setPinModalCustomer(null);
+            } else {
+              setPinModalProviderId(null);
+              setPinModalCustomer(null);
+              setPinModalFallbackProvider({
+                id: dotUser.providerId || 0,
+                userId: dotUser.userId || null,
+                n: dotUser.name || 'Service Provider',
+                i: dotUser.initials || 'SP',
+                t: 'Live nearby provider',
+                age: null,
+                tribeOrRace: '',
+                d: dotUser.distanceM ?? 0,
+                a: 0,
+                lat: dotUser.lat,
+                lng: dotUser.lng,
+                bio: 'Currently live near your location.',
+                about: 'Currently live near your location.',
+                gender: '',
+                sexualOrientation: '',
+                county: 'Nairobi',
+                city: 'Nearby',
+                f: 0,
+                l: 0,
+                ph: '',
+                sv: [['On-demand service', 500]],
+                location: 'Nearby',
+                serviceMode: 'Outcall',
+                incallPrice: null,
+                outcallPrice: null,
+                contactPref: 'In-app chat',
+                live: true,
+                posted: false,
+                locationOn: true,
+                balance: 0,
+                subscribed: true,
+                subscriptionExpiresAt: null,
+                daysLeft: 30,
+                photos: [],
+                photoCount: 0,
+                earnings: 0,
+                jobs: 0,
+                rating: 5,
+                status: 'active',
+              });
+            }
           }}
           liveMarker={liveMarker}
           routeCoords={routeCoords}
@@ -2089,12 +2455,53 @@ export default function App() {
       <div id="sheet" ref={sheetRef}>
         <div className="grab" />
 
-        {!user && (
+        {!user && !ageVerified && (
+          <div className="card" style={{ marginTop: '4px', border: '1px solid var(--acc)' }}>
+            <span
+              className="badge-tag"
+              style={{ background: '#FE2C55', color: '#FFFFFF', border: '1px solid #FFFFFF' }}
+            >
+              18+ ADULTS ONLY
+            </span>
+            <h1 style={{ marginTop: '8px' }}>Age Disclaimer</h1>
+            <p className="mut" style={{ marginTop: '6px', color: 'var(--ink)', lineHeight: 1.5 }}>
+              This app is strictly for adults and is <b>not for under 18 years</b>. If you are over
+              18 years, you can proceed to sign up or log in.
+            </p>
+            {under18Blocked && (
+              <div
+                className="card"
+                style={{ marginTop: '8px', border: '1px solid var(--warn)', color: 'var(--warn)' }}
+              >
+                Access restricted. You must be over 18 years of age to enter or use this platform.
+              </div>
+            )}
+            <button
+              type="button"
+              className="btn"
+              onClick={() => {
+                setAgeVerified(true);
+                setUnder18Blocked(false);
+              }}
+            >
+              I am over 18 years — Proceed
+            </button>
+            <button
+              type="button"
+              className="btn ghost"
+              onClick={() => setUnder18Blocked(true)}
+            >
+              I am under 18 years
+            </button>
+          </div>
+        )}
+
+        {!user && ageVerified && (
           <>
             <h1>
               Pop<span style={{ color: 'var(--acc)' }}>App</span>
             </h1>
-            <div className="mut">Find a service near you, or offer yours.</div>
+            <div className="mut">Find a service near you, or offer yours. (18+ verified)</div>
             <div className="seg">
               <button
                 className={suRole === 'public' ? 'on' : ''}
@@ -2242,7 +2649,30 @@ export default function App() {
         {user && activeRole === 'public' && tab === 'al' && (
           <>
             <h1>Notifications</h1>
-            <div className="mut">Service offers and updates from providers you follow</div>
+            <div className="mut">
+              Newcomer alerts, provider marketing promos, direct offers &amp; chats
+            </div>
+            {recentChats.map((rc) => {
+              const targetProv = providers.find((p) => p.id === rc.providerId);
+              return (
+                <div className="row" key={`rc-${rc.providerId}`}>
+                  <div className="av">{rc.providerInitials}</div>
+                  <div className="grow">
+                    <b>💬 {rc.providerName}</b>
+                    <div className="mut">{rc.lastMessage}</div>
+                  </div>
+                  {targetProv && (
+                    <button
+                      type="button"
+                      className="chip on"
+                      onClick={() => handleOpenProviderChatModal(targetProv)}
+                    >
+                      Reply
+                    </button>
+                  )}
+                </div>
+              );
+            })}
             {incomingOffers.map((off) => (
               <div className="row" key={off.id}>
                 <div className="av">{off.provider_initials}</div>
@@ -2255,19 +2685,73 @@ export default function App() {
                 <b>KES {off.price}</b>
               </div>
             ))}
-            {followedAlerts.length ? (
-              followedAlerts.map((a) => (
-                <div className="row" key={a.id}>
-                  <div className="av">{a.provider_initials}</div>
-                  <div className="grow">
-                    <b>{a.provider_name}</b> {a.message}
-                    <div className="mut">{a.time_label}</div>
+            {publicAlerts.length ? (
+              publicAlerts.map((a) => {
+                const matchedProvIdx = a.provider_id
+                  ? providers.findIndex((p) => p.id === a.provider_id)
+                  : -1;
+                const matchedProv = matchedProvIdx >= 0 ? providers[matchedProvIdx] : null;
+                return (
+                  <div className="row" key={a.id} style={{ alignItems: 'flex-start' }}>
+                    <div className="av">{a.provider_initials}</div>
+                    <div className="grow">
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                        {a.alert_type === 'newcomer' && (
+                          <span
+                            className="badge-tag"
+                            style={{ background: '#25F4EE', color: '#010101', fontSize: '10px' }}
+                          >
+                            NEW PROVIDER
+                          </span>
+                        )}
+                        {a.alert_type === 'marketing' && (
+                          <span
+                            className="badge-tag"
+                            style={{ background: '#FE2C55', color: '#FFFFFF', fontSize: '10px' }}
+                          >
+                            PROMO ALERT
+                          </span>
+                        )}
+                        <b>{a.provider_name}</b>
+                      </div>
+                      <div style={{ marginTop: '2px', fontSize: '14px' }}>{a.message}</div>
+                      <div className="mut" style={{ marginTop: '2px' }}>
+                        {a.time_label}
+                      </div>
+                      {matchedProv && (
+                        <div className="chips" style={{ marginTop: '6px' }}>
+                          <button
+                            type="button"
+                            className="chip"
+                            style={{ minHeight: '32px', padding: '4px 10px' }}
+                            onClick={() => {
+                              setSelectedIndex(matchedProvIdx);
+                              setTab('home');
+                              setOverlay(null);
+                              setStage('profile');
+                            }}
+                          >
+                            View profile
+                          </button>
+                          {matchedProv.subscribed && (
+                            <button
+                              type="button"
+                              className="chip on"
+                              style={{ minHeight: '32px', padding: '4px 10px' }}
+                              onClick={() => handleOpenProviderChatModal(matchedProv)}
+                            >
+                              💬 Chat
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
                   </div>
-                </div>
-              ))
-            ) : incomingOffers.length === 0 ? (
+                );
+              })
+            ) : incomingOffers.length === 0 && recentChats.length === 0 ? (
               <p className="mut" style={{ marginTop: '12px' }}>
-                Follow a service provider to hear when they add photos, add services or go live.
+                No alerts yet. New service providers and marketing promos will appear here automatically.
               </p>
             ) : null}
           </>
@@ -2529,13 +3013,37 @@ export default function App() {
                 >
                   Watch Live Show / Video ↗
                 </a>
-                <button
-                  className="btn ghost sm"
-                  style={{ marginTop: '8px' }}
-                  onClick={() => handlePayLiveShow(1)}
-                >
-                  Pay 50 Coins (+1 min)
-                </button>
+                {(user.coinBalance ?? 0) < 50 ? (
+                  <div className="card" style={{ marginTop: '8px', border: '1px solid var(--warn)' }}>
+                    <b style={{ color: 'var(--warn)' }}>
+                      {(user.coinBalance ?? 0) <= 0
+                        ? 'Wallet is 0 Coins'
+                        : 'Need 50 Coins to add +1 min'}
+                    </b>
+                    <div className="mut" style={{ marginTop: '4px' }}>
+                      Top up or deposit funds in your Wallet to add more viewing minutes.
+                    </div>
+                    <button
+                      className="btn sm"
+                      style={{ marginTop: '8px' }}
+                      onClick={() => {
+                        setOverlay(null);
+                        setStage('home');
+                        setTab('wal');
+                      }}
+                    >
+                      Go to Wallet &amp; Deposit
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    className="btn ghost sm"
+                    style={{ marginTop: '8px' }}
+                    onClick={() => handlePayLiveShow(1)}
+                  >
+                    Pay 50 Coins (+1 min)
+                  </button>
+                )}
               </>
             ) : (
               <>
@@ -2654,24 +3162,40 @@ export default function App() {
                     {user.revealPhone ? '📞 Phone revealed' : '🔒 Hide phone'}
                   </button>
                 </div>
+                <input
+                  className="pop-input"
+                  style={{ marginTop: '8px' }}
+                  placeholder="Service you want (e.g. Massage, Barber, Braids)"
+                  value={publicWantedServiceDraft}
+                  onChange={(e) => setPublicWantedServiceDraft(e.target.value)}
+                />
                 <div style={{ display: 'flex', gap: '8px', marginTop: '8px', alignItems: 'center' }}>
                   <input
                     className="pop-input"
+                    type="number"
+                    inputMode="numeric"
+                    style={{ marginTop: 0, flex: 1 }}
+                    placeholder="Proposed price (KES)"
+                    value={publicProposedPriceDraft}
+                    onChange={(e) => setPublicProposedPriceDraft(e.target.value)}
+                  />
+                  <input
+                    className="pop-input"
                     type="tel"
-                    style={{ marginTop: 0 }}
-                    placeholder="Your phone number (optional, e.g. +254 7...)"
+                    style={{ marginTop: 0, flex: 1.3 }}
+                    placeholder="Phone (optional, e.g. +254 7...)"
                     value={publicPhoneDraft}
                     onChange={(e) => setPublicPhoneDraft(e.target.value)}
                   />
-                  <button
-                    type="button"
-                    className="chip on"
-                    style={{ whiteSpace: 'nowrap' }}
-                    onClick={handleSaveAndShowProviders}
-                  >
-                    Save
-                  </button>
                 </div>
+                <button
+                  type="button"
+                  className="btn sm"
+                  style={{ marginTop: '8px' }}
+                  onClick={handleSaveAndShowProviders}
+                >
+                  Save &amp; view service providers
+                </button>
               </div>
             )}
 
@@ -2797,6 +3321,8 @@ export default function App() {
                 </div>
                 <div className="mut" style={{ marginTop: '4px' }}>
                   {[
+                    currentProvider.age ? `Age ${currentProvider.age}` : null,
+                    currentProvider.tribeOrRace || null,
                     currentProvider.gender,
                     currentProvider.sexualOrientation,
                     currentProvider.county,
@@ -3169,6 +3695,27 @@ export default function App() {
               value={pn}
               onChange={(e) => setPn(e.target.value)}
             />
+            <div className="grid" style={{ marginTop: '0' }}>
+              <input
+                id="provider-age"
+                className="pop-input"
+                type="number"
+                inputMode="numeric"
+                min={18}
+                max={99}
+                placeholder="Age (18+)"
+                value={providerAge}
+                onChange={(e) => setProviderAge(e.target.value)}
+              />
+              <input
+                id="provider-tribe-race"
+                className="pop-input"
+                maxLength={60}
+                placeholder="Tribe or race (e.g. Kikuyu, Mixed)"
+                value={providerTribeOrRace}
+                onChange={(e) => setProviderTribeOrRace(e.target.value)}
+              />
+            </div>
             <textarea
               id="about"
               className="pop-textarea"
@@ -3635,6 +4182,46 @@ export default function App() {
                 </button>
               </div>
 
+              {/* Marketing Alert Broadcaster to Public Users */}
+              <div className="card" style={{ marginTop: '10px' }}>
+                <b>Marketing Alert (Notify Public Users)</b>
+                <div className="mut" style={{ marginTop: '2px' }}>
+                  Post a notification alert asking available public users to come for a service.
+                </div>
+                <div className="chips">
+                  {[
+                    'Available now — come for a service!',
+                    'Special discount today — book me!',
+                    'Outcall & Incall open nearby!',
+                  ].map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      className="chip"
+                      style={{ minHeight: '32px', padding: '4px 10px', fontSize: '12px' }}
+                      onClick={() => setMarketingDraft(preset)}
+                    >
+                      {preset}
+                    </button>
+                  ))}
+                </div>
+                <input
+                  className="pop-input"
+                  maxLength={180}
+                  placeholder="Write promo alert (e.g. Free today in Westlands, come for a service!)"
+                  value={marketingDraft}
+                  onChange={(e) => setMarketingDraft(e.target.value)}
+                />
+                <button
+                  type="button"
+                  className="btn sm"
+                  style={{ marginTop: '8px' }}
+                  onClick={handleSendMarketingAlert}
+                >
+                  Post Marketing Alert
+                </button>
+              </div>
+
               {providerDash.subscribed && !providerDash.posted && (
                 <div className="card" style={{ marginTop: '10px', border: '1px solid var(--ok)' }}>
                   <b style={{ color: 'var(--ok)' }}>Final Step: POST to Map &amp; Provider List</b>
@@ -3702,7 +4289,9 @@ export default function App() {
                         <div className="grow">
                           <b>{c.name}</b>
                           <div className="mut">
-                            {c.distanceM} m away · Location on
+                            {c.distanceM} m away
+                            {c.wantedService ? ` · Wants: ${c.wantedService}` : ''}
+                            {c.proposedPrice ? ` · KES ${c.proposedPrice}` : ''}
                             {c.revealPhone && c.phone ? ` · 📞 ${c.phone}` : ' · Phone hidden'}
                           </div>
                         </div>
@@ -3831,6 +4420,19 @@ export default function App() {
               Deposit via manual M-Pesa or receive coin gifts from clients. Coins credit your
               wallet automatically (1 Coin = KES 1) and can pay subscriptions or be withdrawn into cash.
             </p>
+            {(providerDash.balance ?? 0) < 250 && (
+              <div className="card" style={{ marginTop: '10px', border: '1px solid var(--warn)' }}>
+                <b style={{ color: 'var(--warn)' }}>
+                  {(providerDash.balance ?? 0) <= 0
+                    ? 'Wallet is 0 Coins — Deposit required'
+                    : `Need 250 Coins (have ${providerDash.balance})`}
+                </b>
+                <div className="mut" style={{ marginTop: '4px' }}>
+                  You cannot subscribe when your wallet has insufficient funds. Please deposit at
+                  least KES 250 in your wallet to proceed.
+                </div>
+              </div>
+            )}
             <div className="grid">
               <button
                 className="btn ghost sm"
@@ -3977,22 +4579,68 @@ export default function App() {
               )}
             </div>
             {notifications.length ? (
-              notifications.map((n) => (
-                <div className="row" key={n.id}>
-                  <div className="grow">
-                    <b>
-                      {!n.is_read && <span style={{ color: 'var(--acc)' }}>● </span>}
-                      {n.title}
-                    </b>
-                    <div className="mut" style={{ marginTop: '2px' }}>
-                      {n.body}
-                    </div>
-                    <div className="mut" style={{ fontSize: '11px', marginTop: '2px' }}>
-                      {new Date(n.created_at).toLocaleString()}
+              notifications.map((n) => {
+                const telHref = sanitizeTelHref(n.customerPhone);
+                return (
+                  <div className="row" key={n.id} style={{ alignItems: 'flex-start' }}>
+                    <div className="grow">
+                      <b>
+                        {!n.is_read && <span style={{ color: 'var(--acc)' }}>● </span>}
+                        {n.title}
+                      </b>
+                      <div className="mut" style={{ marginTop: '2px' }}>
+                        {n.body}
+                      </div>
+                      <div className="mut" style={{ fontSize: '11px', marginTop: '2px' }}>
+                        {new Date(n.created_at).toLocaleString()}
+                      </div>
+                      {(telHref || n.customerUserId) && (
+                        <div className="chips" style={{ marginTop: '6px' }}>
+                          {telHref && (
+                            <a
+                              href={telHref}
+                              className="chip on"
+                              style={{
+                                textDecoration: 'none',
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                minHeight: '32px',
+                                padding: '4px 12px',
+                              }}
+                            >
+                              📞 Call {n.customerPhone}
+                            </a>
+                          )}
+                          {n.customerUserId && (
+                            <button
+                              type="button"
+                              className="chip"
+                              style={{ minHeight: '32px', padding: '4px 12px' }}
+                              onClick={() =>
+                                handleOpenCustomerChat({
+                                  id: n.customerUserId!,
+                                  name: n.customerName || 'Public User',
+                                  initials: n.customerInitials || 'PU',
+                                  distanceM: n.distanceM ?? 0,
+                                  lat: n.lat ?? userLat,
+                                  lng: n.lng ?? userLng,
+                                  revealPhone: Boolean(n.customerPhone),
+                                  phone: n.customerPhone || null,
+                                  wantedService: n.wantedService || '',
+                                  proposedPrice:
+                                    typeof n.proposedPrice === 'number' ? n.proposedPrice : null,
+                                })
+                              }
+                            >
+                              💬 Chat
+                            </button>
+                          )}
+                        </div>
+                      )}
                     </div>
                   </div>
-                </div>
-              ))
+                );
+              })
             ) : (
               <p className="mut" style={{ marginTop: '10px' }}>
                 No notifications yet.
@@ -4506,7 +5154,10 @@ export default function App() {
           aria-modal="true"
           aria-label="Service provider summary"
           onClick={(e) => {
-            if (e.target === e.currentTarget) setPinModalProviderId(null);
+            if (e.target === e.currentTarget) {
+              setPinModalProviderId(null);
+              setPinModalFallbackProvider(null);
+            }
           }}
         >
           <div className="pop-modal">
@@ -4521,7 +5172,10 @@ export default function App() {
                 type="button"
                 className="chip"
                 style={{ minHeight: '32px', padding: '4px 10px' }}
-                onClick={() => setPinModalProviderId(null)}
+                onClick={() => {
+                  setPinModalProviderId(null);
+                  setPinModalFallbackProvider(null);
+                }}
                 aria-label="Close provider card"
               >
                 ×
@@ -4537,6 +5191,17 @@ export default function App() {
                 <div className="mut">
                   {pinModalProvider.t} · {pinModalProvider.d} m away
                 </div>
+                {(pinModalProvider.age || pinModalProvider.tribeOrRace || pinModalProvider.gender) && (
+                  <div className="mut">
+                    {[
+                      pinModalProvider.age ? `Age ${pinModalProvider.age}` : null,
+                      pinModalProvider.tribeOrRace || null,
+                      pinModalProvider.gender || null,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </div>
+                )}
               </div>
               {(pinModalProvider.vipBadge ||
                 pinModalProvider.bdsmBadge ||
@@ -4595,7 +5260,9 @@ export default function App() {
               <b>Contact</b>
               <div className="mut" style={{ marginTop: '4px' }}>
                 {pinModalProvider.subscribed
-                  ? `${pinModalProvider.ph} · ${pinModalProvider.contactPref}`
+                  ? pinModalProvider.ph
+                    ? `${pinModalProvider.ph} · ${pinModalProvider.contactPref}`
+                    : pinModalProvider.contactPref
                   : 'Subscription expired — contact locked'}
               </div>
             </div>
@@ -4604,30 +5271,36 @@ export default function App() {
               <button
                 type="button"
                 className="btn ghost sm"
-                onClick={() => setPinModalProviderId(null)}
+                onClick={() => {
+                  setPinModalProviderId(null);
+                  setPinModalFallbackProvider(null);
+                }}
               >
                 Close
               </button>
-              <button
-                type="button"
-                className="btn sm"
-                onClick={() => {
-                  const idx = providers.findIndex((p) => p.id === pinModalProvider.id);
-                  if (idx >= 0) setSelectedIndex(idx);
-                  setPinModalProviderId(null);
-                  setTab('home');
-                  setOverlay(null);
-                  setStage('profile');
-                }}
-              >
-                Visit provider profile
-              </button>
+              {activeRole === 'public' && providers.some((p) => p.id === pinModalProvider.id) && (
+                <button
+                  type="button"
+                  className="btn sm"
+                  onClick={() => {
+                    const idx = providers.findIndex((p) => p.id === pinModalProvider.id);
+                    if (idx >= 0) setSelectedIndex(idx);
+                    setPinModalProviderId(null);
+                    setPinModalFallbackProvider(null);
+                    setTab('home');
+                    setOverlay(null);
+                    setStage('profile');
+                  }}
+                >
+                  Visit provider profile
+                </button>
+              )}
             </div>
           </div>
         </div>
       )}
 
-      {/* Yellow Public User Map Pin Modal */}
+      {/* Yellow Public User Map Pin Modal (NO photo — only optional phone, wanted service & proposed price) */}
       {pinModalCustomer && (
         <div
           className="pop-modal-backdrop"
@@ -4657,17 +5330,30 @@ export default function App() {
               </button>
             </div>
 
-            <div className="row" style={{ border: 0, padding: '10px 0 4px' }}>
-              <div className="av" style={{ background: '#FACC15', color: '#010101' }}>
-                {pinModalCustomer.initials}
+            <div style={{ padding: '10px 0 4px' }}>
+              <b style={{ fontSize: '18px' }}>{pinModalCustomer.name}</b>
+              <div className="mut">
+                {pinModalCustomer.distanceM === 0
+                  ? 'Your location on the map'
+                  : `${pinModalCustomer.distanceM} m away`}
               </div>
-              <div className="grow">
-                <b style={{ fontSize: '17px' }}>{pinModalCustomer.name}</b>
-                <div className="mut">
-                  {pinModalCustomer.distanceM === 0
-                    ? 'Your location on the map'
-                    : `${pinModalCustomer.distanceM} m away`}
-                </div>
+            </div>
+
+            <div className="card" style={{ marginTop: '8px' }}>
+              <b>Service wanted</b>
+              <div className="mut" style={{ marginTop: '4px', color: 'var(--ink)' }}>
+                {pinModalCustomer.wantedService?.trim()
+                  ? pinModalCustomer.wantedService
+                  : 'Not specified yet'}
+              </div>
+            </div>
+
+            <div className="card" style={{ marginTop: '8px' }}>
+              <b>Proposed price</b>
+              <div className="mut" style={{ marginTop: '4px', color: 'var(--ink)' }}>
+                {pinModalCustomer.proposedPrice
+                  ? `KES ${pinModalCustomer.proposedPrice.toLocaleString()}`
+                  : 'Not specified yet'}
               </div>
             </div>
 
@@ -4676,7 +5362,7 @@ export default function App() {
               <div className="mut" style={{ marginTop: '4px' }}>
                 {pinModalCustomer.revealPhone && pinModalCustomer.phone
                   ? `📞 ${pinModalCustomer.phone}`
-                  : 'Phone number not shared (optional)'}
+                  : 'Hidden by user (optional)'}
               </div>
             </div>
 
@@ -4717,6 +5403,137 @@ export default function App() {
                 Close
               </button>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* Text Chat Modal (Service Provider <-> Public User) */}
+      {(chatModalCustomer || chatModalProvider) && (
+        <div
+          className="pop-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Text chat modal"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) {
+              setChatModalCustomer(null);
+              setChatModalProvider(null);
+            }
+          }}
+        >
+          <div className="pop-modal" style={{ display: 'flex', flexDirection: 'column', maxHeight: '82%' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
+                <span
+                  className="badge-tag"
+                  style={
+                    chatModalCustomer
+                      ? { background: '#FACC15', color: '#010101', border: '1px solid #FFFFFF' }
+                      : { background: '#FE2C55', color: '#FFFFFF', border: '1px solid #FFFFFF' }
+                  }
+                >
+                  {chatModalCustomer ? '● Public User' : '● Service Provider'}
+                </span>
+                <b style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  {chatModalCustomer ? chatModalCustomer.name : chatModalProvider?.n}
+                </b>
+              </div>
+              <button
+                type="button"
+                className="chip"
+                style={{ minHeight: '32px', padding: '4px 10px' }}
+                onClick={() => {
+                  setChatModalCustomer(null);
+                  setChatModalProvider(null);
+                }}
+                aria-label="Close chat modal"
+              >
+                ×
+              </button>
+            </div>
+
+            <div className="mut" style={{ marginTop: '4px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+              <span>
+                {chatModalCustomer
+                  ? `${chatModalCustomer.distanceM} m away${
+                      chatModalCustomer.wantedService ? ` · ${chatModalCustomer.wantedService}` : ''
+                    }`
+                  : `${chatModalProvider?.d ?? 0} m away · ${chatModalProvider?.t || ''}`}
+              </span>
+              {chatModalCustomer && sanitizeTelHref(chatModalCustomer.phone) && (
+                <a
+                  href={sanitizeTelHref(chatModalCustomer.phone)!}
+                  className="chip on"
+                  style={{
+                    textDecoration: 'none',
+                    minHeight: '28px',
+                    padding: '2px 10px',
+                    fontSize: '12px',
+                  }}
+                >
+                  📞 Call {chatModalCustomer.phone}
+                </a>
+              )}
+            </div>
+
+            <div
+              ref={modalChatListRef}
+              style={{
+                display: 'flex',
+                flexDirection: 'column',
+                marginTop: '10px',
+                padding: '10px',
+                borderRadius: '14px',
+                background: 'rgba(255,255,255,0.03)',
+                border: '1px solid var(--line)',
+                minHeight: '150px',
+                maxHeight: '250px',
+                overflowY: 'auto',
+              }}
+            >
+              {modalChatMsgs.length ? (
+                modalChatMsgs.map((m, idx) => {
+                  const isMe = chatModalCustomer ? m[0] === 'p' : m[0] === 'u';
+                  return (
+                    <div key={idx} className={`bub${isMe ? ' me' : ''}`}>
+                      {m[1]}
+                    </div>
+                  );
+                })
+              ) : (
+                <div className="mut" style={{ textAlign: 'center', margin: 'auto 0' }}>
+                  Start the conversation below.
+                </div>
+              )}
+            </div>
+
+            <div style={{ display: 'flex', gap: '8px', marginTop: '8px', alignItems: 'center' }}>
+              <input
+                ref={modalChatInputRef}
+                className="pop-input"
+                style={{ marginTop: 0, flex: 1 }}
+                maxLength={500}
+                placeholder={
+                  chatModalCustomer
+                    ? `Message ${chatModalCustomer.name}...`
+                    : `Message ${chatModalProvider?.n || 'provider'}...`
+                }
+                value={modalChatDraft}
+                onChange={(e) => setModalChatDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') handleSendModalChat();
+                }}
+              />
+              <button
+                type="button"
+                className="btn"
+                style={{ width: '52px', marginTop: 0, fontSize: '20px' }}
+                aria-label="Send chat message"
+                onClick={handleSendModalChat}
+              >
+                ↑
+              </button>
+            </div>
           </div>
         </div>
       )}

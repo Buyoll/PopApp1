@@ -32,6 +32,8 @@ export interface MapCustomer {
   lng: number;
   revealPhone?: boolean;
   phone?: string | null;
+  wantedService?: string;
+  proposedPrice?: number | null;
 }
 
 export interface MapRequest {
@@ -52,13 +54,22 @@ export interface LiveMarker {
 
 export interface NearbySocketUser {
   id: string;
+  userId?: string | null;
+  providerId?: number | null;
+  name?: string;
+  initials?: string;
   lat: number;
   lng: number;
   distanceM?: number;
   role?: string;
+  revealPhone?: boolean;
+  phone?: string | null;
+  wantedService?: string;
+  proposedPrice?: number | null;
 }
 
 interface LyftMapProps {
+  isSignedIn: boolean;
   activeRole: 'public' | 'provider' | 'admin';
   tab: 'home' | 'act' | 'al' | 'wal' | 'notif';
   stage: 'home' | 'profile' | 'order' | 'search' | 'arrive' | 'serve' | 'done';
@@ -78,6 +89,8 @@ interface LyftMapProps {
   providerRequests: MapRequest[];
   onPickProvider: (index: number) => void;
   onPickSelfPublic?: () => void;
+  onPickSelfProvider?: () => void;
+  onPickNearbyDot?: (u: NearbySocketUser) => void;
   liveMarker: LiveMarker | null;
   routeCoords: [number, number][];
   routeVisible: boolean;
@@ -109,6 +122,7 @@ function buildCircleGeoJson(lat: number, lng: number, radiusMeters: number) {
 }
 
 export function LyftMap({
+  isSignedIn,
   activeRole,
   tab,
   stage,
@@ -128,6 +142,8 @@ export function LyftMap({
   providerRequests,
   onPickProvider,
   onPickSelfPublic,
+  onPickSelfProvider,
+  onPickNearbyDot,
   liveMarker,
   routeCoords,
   routeVisible,
@@ -253,10 +269,14 @@ export function LyftMap({
       activeRole === 'public'
         ? 'Public user pin (tap to view details)'
         : activeRole === 'provider'
-          ? 'Service provider pin'
+          ? 'Service provider pin (tap to view summary)'
           : '';
     userElRef.current.onclick =
-      activeRole === 'public' && onPickSelfPublic ? () => onPickSelfPublic() : null;
+      activeRole === 'public' && onPickSelfPublic
+        ? () => onPickSelfPublic()
+        : activeRole === 'provider' && onPickSelfProvider
+          ? () => onPickSelfProvider()
+          : null;
 
     if (!userMarkerRef.current) {
       userMarkerRef.current = new maplibregl.Marker({ element: userElRef.current, anchor: 'center' })
@@ -282,15 +302,15 @@ export function LyftMap({
       }
     };
     if (styleReadyRef.current) updateFence();
-  }, [userLat, userLng, locationOn, invisible, stage, activeRole, onPickSelfPublic]);
+  }, [userLat, userLng, locationOn, invisible, stage, activeRole, onPickSelfPublic, onPickSelfProvider]);
 
-  // Nearby live Socket.io markers (red) — move smoothly & remove when out of range or disconnected
+  // Nearby live Socket.io markers (red = provider, yellow = public user) — clickable to open summary modal
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
 
     const currentMap = nearbyMarkersRef.current;
-    const activeIds = new Set(locationOn ? nearbyUsers.map((u) => u.id) : []);
+    const activeIds = new Set(isSignedIn ? nearbyUsers.map((u) => u.id) : []);
 
     for (const [id, marker] of currentMap.entries()) {
       if (!activeIds.has(id)) {
@@ -299,17 +319,20 @@ export function LyftMap({
       }
     }
 
-    if (!locationOn) return;
+    if (!isSignedIn) return;
 
     for (const u of nearbyUsers) {
       const isPub = u.role === 'public' || u.role === 'rider';
       const nextClass = `ml-nearby-pin${isPub ? ' public-pin' : ''}`;
       const existing = currentMap.get(u.id);
       if (existing) {
-        existing.getElement().className = nextClass;
+        const el = existing.getElement();
+        el.className = nextClass;
+        el.onclick = () => onPickNearbyDot?.(u);
         existing.setLngLat([u.lng, u.lat]);
       } else {
-        const el = document.createElement('div');
+        const el = document.createElement('button');
+        el.type = 'button';
         el.className = nextClass;
         el.title =
           u.distanceM !== undefined
@@ -317,13 +340,14 @@ export function LyftMap({
             : isPub
               ? 'Public user'
               : 'Service provider';
+        el.onclick = () => onPickNearbyDot?.(u);
         const marker = new maplibregl.Marker({ element: el, anchor: 'center' })
           .setLngLat([u.lng, u.lat])
           .addTo(map);
         currentMap.set(u.id, marker);
       }
     }
-  }, [nearbyUsers, locationOn]);
+  }, [nearbyUsers, isSignedIn, onPickNearbyDot]);
 
   // Arrival line (no external routing API)
   useEffect(() => {
@@ -358,7 +382,7 @@ export function LyftMap({
     const provMap = providerMarkersRef.current;
     const activeProvIds = new Set<number>();
 
-    if (activeRole === 'public' && tab === 'home' && locationOn) {
+    if (isSignedIn) {
       const qLower = query.trim().toLowerCase();
       providers.forEach((p, i) => {
         const match =
@@ -367,13 +391,14 @@ export function LyftMap({
           p.t.toLowerCase().includes(qLower) ||
           (p.city || '').toLowerCase().includes(qLower) ||
           (p.citiesEstates || []).some((ce) => ce.toLowerCase().includes(qLower));
-        const visible = browseMap
-          ? match
-          : i === selectedIndex && !(stage === 'arrive' && mode === 'outcall');
+        const visible =
+          activeRole === 'public' && tab === 'home' && !browseMap
+            ? i === selectedIndex && !(stage === 'arrive' && mode === 'outcall')
+            : match;
         if (!visible) return;
 
         activeProvIds.add(p.id);
-        const sel = i === selectedIndex && browseMap;
+        const sel = i === selectedIndex && browseMap && activeRole === 'public';
         const pinEta = Math.max(1, Math.round(p.d / 10));
 
         const existing = provMap.get(p.id);
@@ -430,7 +455,7 @@ export function LyftMap({
       }
     }
 
-    if (activeRole === 'provider' && tab === 'home' && locationOn && providerSubscribed) {
+    if (isSignedIn) {
       nearbyCustomers.forEach((c) => {
         const sel = selectedCustomerId === c.id;
         const el = document.createElement('button');
@@ -447,7 +472,9 @@ export function LyftMap({
             .addTo(map)
         );
       });
+    }
 
+    if (activeRole === 'provider' && tab === 'home' && locationOn && providerSubscribed) {
       providerRequests.forEach((q, i) => {
         const angle = i * 2.4 + 0.8;
         const rLat = userLat + (Math.sin(angle) * 55) / 111320;
@@ -463,6 +490,7 @@ export function LyftMap({
       });
     }
   }, [
+    isSignedIn,
     activeRole,
     tab,
     stage,
