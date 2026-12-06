@@ -7,6 +7,14 @@ maplibregl.setWorkerUrl('/maplibre-gl-worker.mjs');
 export const OPENFREEMAP_STYLE_URL = 'https://tiles.openfreemap.org/styles/liberty';
 export const NAIROBI_CENTER = { lat: -1.2921, lng: 36.8219 };
 
+export interface MapAgency {
+  id: number;
+  name: string;
+  lat: number;
+  lng: number;
+  branches: { label: string; lat: number; lng: number }[];
+}
+
 export interface MapProvider {
   id: number;
   n: string;
@@ -80,6 +88,8 @@ interface LyftMapProps {
   invisible: boolean;
   providerSubscribed: boolean;
   providers: MapProvider[];
+  agencies?: MapAgency[];
+  onPickAgency?: (id: number) => void;
   nearbyUsers: NearbySocketUser[];
   nearbyCustomers: MapCustomer[];
   selectedCustomerId: string | null;
@@ -133,6 +143,8 @@ export function LyftMap({
   invisible,
   providerSubscribed,
   providers,
+  agencies,
+  onPickAgency,
   nearbyUsers,
   nearbyCustomers,
   selectedCustomerId,
@@ -160,6 +172,7 @@ export function LyftMap({
     new Map()
   );
   const staticMarkersRef = useRef<maplibregl.Marker[]>([]);
+  const agencyMarkersRef = useRef<maplibregl.Marker[]>([]);
   const liveMarkerObjRef = useRef<maplibregl.Marker | null>(null);
   const lastAutoCenteredRef = useRef<{ lat: number; lng: number }>({
     lat: NAIROBI_CENTER.lat,
@@ -245,6 +258,8 @@ export function LyftMap({
       providerMarkersRef.current.clear();
       staticMarkersRef.current.forEach((m) => m.remove());
       staticMarkersRef.current = [];
+      agencyMarkersRef.current.forEach((m) => m.remove());
+      agencyMarkersRef.current = [];
       liveMarkerObjRef.current?.remove();
       liveMarkerObjRef.current = null;
       map.remove();
@@ -370,6 +385,33 @@ export function LyftMap({
       src.setData({ type: 'FeatureCollection', features: [] });
     }
   }, [routeCoords, routeVisible]);
+
+  // Agency pins (BLUE): main branch + each additional branch. Only published agencies are sent by the server.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    agencyMarkersRef.current.forEach((mk) => mk.remove());
+    agencyMarkersRef.current = [];
+    if (!isSignedIn || !agencies) return;
+    for (const a of agencies) {
+      const points = [
+        { lat: a.lat, lng: a.lng, label: a.name },
+        ...a.branches.map((b) => ({ lat: b.lat, lng: b.lng, label: `${a.name} · ${b.label}` })),
+      ];
+      for (const pt of points) {
+        const el = document.createElement('button');
+        el.type = 'button';
+        el.title = pt.label;
+        el.setAttribute('aria-label', `Agency: ${pt.label}`);
+        el.style.cssText =
+          'width:18px;height:18px;border-radius:50%;background:#2563EB;border:3px solid #fff;box-shadow:0 0 0 2px rgba(37,99,235,.45);padding:0;cursor:pointer;';
+        el.onclick = () => onPickAgency?.(a.id);
+        agencyMarkersRef.current.push(
+          new maplibregl.Marker({ element: el, anchor: 'center' }).setLngLat([pt.lng, pt.lat]).addTo(map)
+        );
+      }
+    }
+  }, [agencies, isSignedIn, tab, activeRole, onPickAgency]);
 
   // Interactive provider/customer profile markers for PopApp screens (smooth position updates)
   useEffect(() => {

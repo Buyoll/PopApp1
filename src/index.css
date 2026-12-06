@@ -106,32 +106,23 @@ body {
 .top .tiktok-logo-pill {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  background: #010101;
-  border: 1px solid #2B2D3A;
+  background:
+    linear-gradient(135deg, rgba(37, 244, 238, 0.14) 0%, #010101 38%, #010101 62%, rgba(254, 44, 85, 0.16) 100%) padding-box,
+    linear-gradient(90deg, #25F4EE 0%, #FE2C55 100%) border-box;
+  border: 1px solid transparent;
+  box-shadow: -1.5px 0 8px rgba(37, 244, 238, 0.4), 1.5px 0 8px rgba(254, 44, 85, 0.4);
   color: #FFFFFF;
   cursor: default;
-  padding: 5px 10px;
-  font-size: 12px;
-  font-weight: 800;
-  letter-spacing: -0.02em;
+  padding: 4px 10px;
 }
 
-.tiktok-logo-icon {
-  width: 23px;
+.tiktok-logo-img {
   height: 23px;
+  width: auto;
   display: block;
-  flex-shrink: 0;
-  transform: rotate(180deg);
-}
-
-.tiktok-wordmark {
-  color: #FFFFFF;
-  text-shadow: -1px -0.5px 0 #25F4EE, 1px 0.5px 0 #FE2C55;
-}
-
-.tiktok-logo-pill .tiktok-wordmark b {
-  color: #FFFFFF;
+  object-fit: contain;
+  mix-blend-mode: screen;
+  filter: saturate(1.4) contrast(1.12);
 }
 
 .badge {

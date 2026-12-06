@@ -1,0 +1,1541 @@
+diff --git a/server.js b/server.js
+index 7153826..0ed7b4f 100644
+--- a/server.js
++++ b/server.js
+@@ -7,6 +7,7 @@ import { Server as SocketIOServer } from 'socket.io';
+ 
+ const NAIROBI_CENTER = { lat: -1.2921, lng: 36.8219 };
+ const SUBSCRIPTION_COST = 250;
++const AGENCY_SUBSCRIPTION_COST = 750;
+ const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
+ const SESSION_SECRET = crypto.randomBytes(32).toString('hex');
+ 
+@@ -148,6 +149,8 @@ const liveShowAccess = new Map(); // `${userId}:${providerId}` -> { expiresAt, u
+ const bankingEntries = [];
+ const bankingArchives = [];
+ const notifications = [];
++const agencyAudit = []; // audit trail for agency deposits, approvals, subscriptions, admin actions
++let nextAuditId = 1;
+ const proximityAlertCooldown = new Map(); // `${publicUserId}:${providerUserId}` -> timestamp
+ 
+ let adminPasscodeHash = null;
+@@ -518,6 +521,57 @@ function isProviderSubscribed(row) {
+   return Boolean(row && row.subscriptionExpiresAt && row.subscriptionExpiresAt > Date.now());
+ }
+ 
++// Agencies are provider records with kind === 'agency': same wallet, deposits and subscription code.
++function subscriptionCostFor(row) {
++  return row && row.kind === 'agency' ? AGENCY_SUBSCRIPTION_COST : SUBSCRIPTION_COST;
++}
++
++function logAgencyAudit(agency, action, extra = {}) {
++  agencyAudit.unshift({
++    id: nextAuditId++,
++    at: Date.now(),
++    agencyId: agency.id,
++    agencyName: agency.name,
++    action,
++    ...extra,
++  });
++  if (agencyAudit.length > 2000) agencyAudit.length = 2000;
++}
++
++// Visible to the public only when approved + subscription active + not suspended.
++function isAgencyPublished(row) {
++  return Boolean(
++    row &&
++      row.kind === 'agency' &&
++      row.approvalStatus === 'approved' &&
++      row.status === 'active' &&
++      !row.blacklisted &&
++      isProviderSubscribed(row)
++  );
++}
++
++function serializeAgencyDetails(row) {
++  return {
++    description: row.about || '',
++    country: row.country || '',
++    state: row.county || '',
++    city: row.city || '',
++    address: row.location || '',
++    lat: row.lat,
++    lng: row.lng,
++    branches: Array.isArray(row.branches) ? row.branches : [],
++    phone: row.phone || '',
++    whatsapp: row.whatsapp || '',
++    thumbnail: row.thumbnail || '',
++    approvalStatus: row.approvalStatus || 'pending',
++    published: isAgencyPublished(row),
++  };
++}
++
++function serializeAgencyPublic(row) {
++  return { id: row.id, name: row.name, ...serializeAgencyDetails(row) };
++}
++
+ function getProviderPhotos(providerId) {
+   const out = [];
+   for (const ph of providerPhotos.values()) {
+@@ -606,6 +660,9 @@ function serializeProvider(row, includePrivatePhone = false, distanceOverride, v
+     rating: row.rating,
+     status: row.status,
+     blacklisted: Boolean(row.blacklisted),
++    kind: row.kind || 'provider',
++    subCost: subscriptionCostFor(row),
++    ...(row.kind === 'agency' ? { agency: serializeAgencyDetails(row) } : {}),
+   };
+ }
+ 
+@@ -714,7 +771,7 @@ function notifyNearbyProvidersOfPublicUser(publicUser, { forceAlert = false } =
+ 
+   let alertedCount = 0;
+   for (const p of providers.values()) {
+-    if (!p.userId || p.blacklisted || p.status !== 'active' || p.userId === publicUser.id) {
++    if (!p.userId || p.kind === 'agency' || p.blacklisted || p.status !== 'active' || p.userId === publicUser.id) {
+       continue;
+     }
+     const distM = Math.round(haversineMeters(pubLat, pubLng, p.lat, p.lng));
+@@ -1702,7 +1759,7 @@ app.get('/api/bootstrap', (req, res) => {
+   const userLng = userRow?.lng ?? NAIROBI_CENTER.lng;
+ 
+   const activeProviders = Array.from(providers.values()).filter(
+-    (p) => p.status === 'active' && !p.blacklisted
++    (p) => p.status === 'active' && !p.blacklisted && p.kind !== 'agency'
+   );
+   const allSerialized = activeProviders.map((row) => {
+     const dMeters = userLocationOn
+@@ -1846,6 +1903,7 @@ app.get('/api/bootstrap', (req, res) => {
+ 
+   res.json({
+     providers: visibleProviders,
++    agencies: Array.from(providers.values()).filter(isAgencyPublished).map(serializeAgencyPublic),
+     alerts: alertRows,
+     recentChats,
+     user: {
+@@ -2976,7 +3034,7 @@ app.post('/api/wallet/topup', requireAuth, (req, res) => {
+     depositType: isPublicCoins ? 'public_coins' : 'provider',
+     userId: session.userId,
+     providerId: isPublicCoins ? null : myProvider.id,
+-    n: isPublicCoins ? (userRow?.username || session.username) : myProvider.name,
++    n: isPublicCoins ? (userRow?.username || session.username) : myProvider.kind === 'agency' ? `${myProvider.name} (Agency)` : myProvider.name,
+     c: cleanCode,
+     t: 'Just now',
+     amount: cleanAmount,
+@@ -2984,6 +3042,9 @@ app.post('/api/wallet/topup', requireAuth, (req, res) => {
+     createdAt: Date.now(),
+   };
+   deposits.unshift(dep);
++  if (!isPublicCoins && myProvider.kind === 'agency') {
++    logAgencyAudit(myProvider, 'deposit_submitted', { amount: cleanAmount, code: cleanCode, depositId: dep.id });
++  }
+ 
+   addNotification(
+     session.userId,
+@@ -3004,16 +3065,22 @@ app.post('/api/wallet/subscribe', requireAuth, (req, res) => {
+     res.status(400).json({ error: 'Complete your provider profile first' });
+     return;
+   }
++  const isAgency = myProvider.kind === 'agency';
++  const cost = subscriptionCostFor(myProvider);
++  if (isAgency && (myProvider.blacklisted || myProvider.approvalStatus === 'rejected')) {
++    res.status(403).json({ error: 'This agency is not allowed to subscribe. Contact admin.' });
++    return;
++  }
+   const currentBalance = Number(myProvider.walletBalance || 0);
+   if (currentBalance <= 0) {
+     res.status(400).json({
+-      error: `Your wallet balance is 0. Please top up or deposit at least KES ${SUBSCRIPTION_COST} in your wallet to proceed.`,
++      error: `Your wallet balance is 0. Please top up or deposit at least KES ${cost} in your wallet to proceed.`,
+     });
+     return;
+   }
+-  if (currentBalance < SUBSCRIPTION_COST) {
++  if (currentBalance < cost) {
+     res.status(400).json({
+-      error: `Insufficient wallet balance (${currentBalance} Coins). Please top up or deposit at least KES ${SUBSCRIPTION_COST} in your wallet to proceed.`,
++      error: `Insufficient wallet balance (${currentBalance} Coins). Please top up or deposit at least KES ${cost} in your wallet to proceed.`,
+     });
+     return;
+   }
+@@ -3023,9 +3090,11 @@ app.post('/api/wallet/subscribe', requireAuth, (req, res) => {
+   const baseTime = wasSubscribed ? myProvider.subscriptionExpiresAt : now;
+   const newExpiry = baseTime + THIRTY_DAYS_MS;
+ 
+-  myProvider.walletBalance -= SUBSCRIPTION_COST;
++  myProvider.walletBalance -= cost;
+   myProvider.subscriptionExpiresAt = newExpiry;
+-  if (!wasSubscribed) {
++  if (isAgency) {
++    myProvider.posted = true; // agency adverts publish automatically once approved + subscribed
++  } else if (!wasSubscribed) {
+     // New or expired subscription requires final POST step to publish on map & list
+     myProvider.posted = false;
+     myProvider.isLive = false;
+@@ -3035,14 +3104,21 @@ app.post('/api/wallet/subscribe', requireAuth, (req, res) => {
+     session.userId,
+     myProvider.id,
+     'Subscription active',
+-    `KES ${SUBSCRIPTION_COST} was debited from your private wallet. Your monthly subscription is active for 30 days. Click POST to appear on the map & service provider list.`
++    isAgency
++      ? `KES ${cost} was debited from your private wallet. Your agency subscription is active for 30 days.${
++          myProvider.approvalStatus === 'approved' ? ' Your advert is live.' : ' Your advert goes live once admin approves your registration.'
++        }`
++      : `KES ${cost} was debited from your private wallet. Your monthly subscription is active for 30 days. Click POST to appear on the map & service provider list.`
+   );
+   recordBankingEntry({
+     source: 'subscription',
+-    amount: SUBSCRIPTION_COST,
+-    label: `${myProvider.name} · Monthly subscription`,
+-    code: 'SUB-250',
++    amount: cost,
++    label: `${myProvider.name} · ${isAgency ? 'Agency' : 'Monthly'} subscription`,
++    code: `SUB-${cost}`,
+   });
++  if (isAgency) {
++    logAgencyAudit(myProvider, 'subscription_paid', { amount: cost, expiresAt: newExpiry });
++  }
+   broadcast('provider:updated', serializeProvider(myProvider));
+   res.json({
+     ok: true,
+@@ -3327,12 +3403,278 @@ app.post('/api/notifications/read', requireAuth, (req, res) => {
+   res.json({ ok: true });
+ });
+ 
++// =========================================================================
++// Agency user type (reuses provider wallet / deposits / subscription code)
++// =========================================================================
++function cleanTxt(v, max) {
++  return typeof v === 'string' ? v.trim().slice(0, max) : '';
++}
++
++function cleanTel(v) {
++  const t = String(v || '').replace(/[^\d+]/g, '');
++  return t.length >= 7 && t.length <= 16 ? t : '';
++}
++
++function validCoord(lat, lng) {
++  const la = Number(lat);
++  const ln = Number(lng);
++  if (lat === '' || lng === '' || lat == null || lng == null) return null;
++  if (!Number.isFinite(la) || !Number.isFinite(ln) || la < -90 || la > 90 || ln < -180 || ln > 180) return null;
++  return { lat: la, lng: ln };
++}
++
++// Returns { error } or { value }. When partial is true, missing fields are left out (for edits).
++function parseAgencyBody(body, partial) {
++  const b = body || {};
++  const out = {};
++  const need = (cond, msg) => (cond ? null : msg);
++
++  const name = cleanTxt(b.name, 80);
++  if (!partial || b.name !== undefined) {
++    if (name.length < 2) return { error: 'Enter the agency name' };
++    out.name = name;
++  }
++  if (!partial || b.description !== undefined) {
++    const d = cleanTxt(b.description, 500);
++    if (d.length < 5) return { error: 'Describe what the agency does' };
++    out.description = d;
++  }
++  for (const [key, label] of [['country', 'country'], ['state', 'state'], ['city', 'city'], ['address', 'exact physical location']]) {
++    if (!partial || b[key] !== undefined) {
++      const v = cleanTxt(b[key], key === 'address' ? 200 : 80);
++      if (!v) return { error: `Enter the ${label}` };
++      out[key] = v;
++    }
++  }
++  if (!partial || b.lat !== undefined || b.lng !== undefined) {
++    const c = validCoord(b.lat, b.lng);
++    if (!c) return { error: 'Enter valid main branch latitude and longitude' };
++    out.lat = c.lat;
++    out.lng = c.lng;
++  }
++  if (!partial || b.phone !== undefined) {
++    const t = cleanTel(b.phone);
++    if (!t) return { error: 'Enter a valid telephone number' };
++    out.phone = t;
++  }
++  if (!partial || b.whatsapp !== undefined) {
++    const w = cleanTel(b.whatsapp);
++    if (!w) return { error: 'Enter a valid WhatsApp number' };
++    out.whatsapp = w;
++  }
++  if (!partial || b.branches !== undefined) {
++    const raw = Array.isArray(b.branches) ? b.branches : [];
++    if (raw.length > 10) return { error: 'Maximum 10 additional branches' };
++    const list = [];
++    for (const item of raw) {
++      const c = validCoord(item?.lat, item?.lng);
++      if (!c) return { error: 'Every additional branch needs a valid latitude and longitude' };
++      list.push({ label: cleanTxt(item?.label, 60) || `Branch ${list.length + 1}`, lat: c.lat, lng: c.lng });
++    }
++    out.branches = list;
++  }
++  if (b.thumbnail !== undefined && b.thumbnail !== '') {
++    const t = String(b.thumbnail);
++    // The browser already resized/compressed it to a small JPEG; the server enforces a hard size cap.
++    if (!/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(t) || t.length > 90000) {
++      return { error: 'Advert image must be a small JPEG, PNG or WebP thumbnail' };
++    }
++    out.thumbnail = t;
++  } else if (!partial) {
++    return { error: 'Upload the agency advert thumbnail' };
++  }
++  need(true, '');
++  return { value: out };
++}
++
++app.post('/api/agencies/register', requireAuth, (req, res) => {
++  const session = req.session;
++  const userRow = users.get(session.userId);
++  if (!userRow) {
++    res.status(401).json({ error: 'Authentication required' });
++    return;
++  }
++  if (findProviderByUserId(session.userId)) {
++    res.status(400).json({ error: 'This account already has a service provider profile or agency. Use another account.' });
++    return;
++  }
++  const parsed = parseAgencyBody(req.body, false);
++  if (parsed.error) {
++    res.status(400).json({ error: parsed.error });
++    return;
++  }
++  const v = parsed.value;
++  const row = {
++    id: nextProviderId++,
++    userId: session.userId,
++    kind: 'agency',
++    name: v.name,
++    initials: makeInitials(v.name),
++    trade: 'Agency',
++    age: null,
++    tribeOrRace: '',
++    distanceM: 0,
++    angle: 0,
++    lat: v.lat,
++    lng: v.lng,
++    bio: v.description,
++    about: v.description,
++    gender: 'Prefer not to say',
++    sexualOrientation: 'Prefer not to say',
++    country: v.country,
++    county: v.state,
++    city: v.city,
++    citiesEstates: [v.city],
++    vipBadge: false,
++    bdsmBadge: false,
++    liveShowEnabled: false,
++    liveShowUrl: '',
++    followersCount: 0,
++    likesCount: 0,
++    phone: v.phone,
++    whatsapp: v.whatsapp,
++    sv: [],
++    location: v.address,
++    thumbnail: v.thumbnail,
++    branches: v.branches,
++    serviceMode: 'Incall',
++    incallPrice: null,
++    outcallPrice: null,
++    contactPref: 'Clients call me',
++    posted: false,
++    isLive: false,
++    locationOn: false,
++    invisible: true,
++    walletBalance: 0,
++    subscriptionExpiresAt: null,
++    earnings: 0,
++    jobsCount: 0,
++    rating: 5.0,
++    status: 'active',
++    blacklisted: false,
++    approvalStatus: 'pending',
++    createdAt: Date.now(),
++  };
++  providers.set(row.id, row);
++  userRow.role = 'provider';
++  logAgencyAudit(row, 'agency_registered');
++  addNotification(
++    session.userId,
++    row.id,
++    'Agency registered',
++    `Deposit KES ${AGENCY_SUBSCRIPTION_COST} via M-Pesa in your Wallet and subscribe. Your advert goes live once admin approves your registration and your subscription is active.`
++  );
++  broadcast('deposit:created', { agencyRegistered: row.id }, { adminOnly: true });
++
++  const token = signToken({
++    userId: session.userId,
++    username: session.username,
++    role: 'provider',
++    isGuest: session.isGuest,
++    adminUnlocked: session.adminUnlocked,
++  });
++  res.status(201).json({
++    token,
++    user: {
++      id: userRow.id,
++      name: userRow.username,
++      role: 'provider',
++      isGuest: Boolean(userRow.isGuest),
++      adminUnlocked: Boolean(session.adminUnlocked),
++      coinBalance: Number(userRow.coinBalance || 0),
++      locationOn: Boolean(userRow.locationOn),
++      invisible: Boolean(userRow.invisible),
++      discreet: Boolean(userRow.discreet),
++      appearOnMap: !Boolean(userRow.discreet || userRow.invisible),
++      revealPhone: Boolean(userRow.revealPhone),
++      phone: String(userRow.phone || ''),
++      wantedService: String(userRow.wantedService || ''),
++      proposedPrice: typeof userRow.proposedPrice === 'number' ? userRow.proposedPrice : null,
++      lat: userRow.lat ?? NAIROBI_CENTER.lat,
++      lng: userRow.lng ?? NAIROBI_CENTER.lng,
++    },
++    profile: serializeProvider(row, true),
++  });
++});
++
++app.post('/api/agencies/update', requireAuth, (req, res) => {
++  const row = findProviderByUserId(req.session.userId);
++  if (!row || row.kind !== 'agency') {
++    res.status(404).json({ error: 'No agency found for this account' });
++    return;
++  }
++  const parsed = parseAgencyBody(req.body, true);
++  if (parsed.error) {
++    res.status(400).json({ error: parsed.error });
++    return;
++  }
++  const v = parsed.value;
++  if (v.name !== undefined) {
++    row.name = v.name;
++    row.initials = makeInitials(v.name);
++  }
++  if (v.description !== undefined) row.about = row.bio = v.description;
++  if (v.country !== undefined) row.country = v.country;
++  if (v.state !== undefined) row.county = v.state;
++  if (v.city !== undefined) {
++    row.city = v.city;
++    row.citiesEstates = [v.city];
++  }
++  if (v.address !== undefined) row.location = v.address;
++  if (v.lat !== undefined) {
++    row.lat = v.lat;
++    row.lng = v.lng;
++  }
++  if (v.phone !== undefined) row.phone = v.phone;
++  if (v.whatsapp !== undefined) row.whatsapp = v.whatsapp;
++  if (v.branches !== undefined) row.branches = v.branches;
++  if (v.thumbnail !== undefined) row.thumbnail = v.thumbnail;
++  logAgencyAudit(row, 'agency_updated');
++  broadcast('provider:updated', serializeProvider(row));
++  res.json({ ok: true, profile: serializeProvider(row, true) });
++});
++
++// Owner's own payment / subscription / deposit history (deposits themselves come from /api/bootstrap -> myDeposits)
++app.get('/api/agencies/history', requireAuth, (req, res) => {
++  const row = findProviderByUserId(req.session.userId);
++  if (!row || row.kind !== 'agency') {
++    res.status(404).json({ error: 'No agency found for this account' });
++    return;
++  }
++  res.json({ history: agencyAudit.filter((e) => e.agencyId === row.id).slice(0, 100) });
++});
++
++app.post('/api/admin/agencies/:id/review', requireAdmin, (req, res) => {
++  const id = Number(req.params.id);
++  const row = providers.get(id);
++  if (!Number.isInteger(id) || !row || row.kind !== 'agency') {
++    res.status(404).json({ error: 'Agency not found' });
++    return;
++  }
++  const approve = Boolean(req.body?.approve);
++  row.approvalStatus = approve ? 'approved' : 'rejected';
++  logAgencyAudit(row, approve ? 'registration_approved' : 'registration_rejected');
++  addNotification(
++    row.userId,
++    row.id,
++    approve ? 'Agency approved' : 'Agency registration rejected',
++    approve
++      ? isProviderSubscribed(row)
++        ? 'Your agency registration was approved and your advert is now live.'
++        : `Your agency registration was approved. Subscribe (KES ${AGENCY_SUBSCRIPTION_COST}/month) from your wallet to publish your advert.`
++      : 'Your agency registration was rejected by admin. Your advert will not be published.'
++  );
++  broadcast('provider:updated', serializeProvider(row));
++  res.json({ ok: true, approvalStatus: row.approvalStatus });
++});
++
+ app.get('/api/admin/dashboard', requireAdmin, (_req, res) => {
+   const pendingDeposits = deposits.filter((d) => d.status === 'pending');
+   const pendingProviderDeposits = pendingDeposits.filter((d) => d.depositType !== 'public_coins');
+   const pendingPublicDeposits = pendingDeposits.filter((d) => d.depositType === 'public_coins');
+   const pendingWithdrawals = withdrawals.filter((w) => w.status === 'pending');
+-  const allProviders = Array.from(providers.values()).sort((a, b) => b.id - a.id);
++  const allProviders = Array.from(providers.values()).filter((p) => p.kind !== 'agency').sort((a, b) => b.id - a.id);
++  const allAgencies = Array.from(providers.values()).filter((p) => p.kind === 'agency').sort((a, b) => b.id - a.id);
+   const publicUsers = Array.from(users.values())
+     .filter((u) => u.role === 'public')
+     .sort((a, b) => b.createdAt - a.createdAt)
+@@ -3387,6 +3729,21 @@ app.get('/api/admin/dashboard', requireAdmin, (_req, res) => {
+       blacklisted: blacklistedCount,
+     },
+     banking: computeBankingSummary(),
++    agencies: allAgencies.map((a) => ({
++      id: a.id,
++      userId: a.userId,
++      ...serializeAgencyDetails(a),
++      name: a.name,
++      balance: a.walletBalance,
++      subscribed: isProviderSubscribed(a),
++      subscriptionExpiresAt: a.subscriptionExpiresAt,
++      blacklisted: Boolean(a.blacklisted),
++      pendingDeposits: pendingProviderDeposits.filter((d) => d.providerId === a.id).length,
++    })),
++    agencyAudit: agencyAudit.slice(0, 200),
++    agencyRevenue: agencyAudit
++      .filter((e) => e.action === 'subscription_paid')
++      .reduce((sum, e) => sum + Number(e.amount || 0), 0),
+   });
+ });
+ 
+@@ -3409,6 +3766,17 @@ app.post('/api/admin/deposits/:id/resolve', requireAdmin, (req, res) => {
+   }
+ 
+   deposit.status = approve ? 'approved' : 'rejected';
++  {
++    const ag = deposit.providerId ? providers.get(deposit.providerId) : null;
++    if (ag && ag.kind === 'agency' && deposit.depositType !== 'public_coins') {
++      logAgencyAudit(ag, approve ? 'deposit_approved' : 'deposit_rejected', {
++        amount: deposit.amount,
++        code: deposit.c,
++        depositId: deposit.id,
++      });
++      if (approve) logAgencyAudit(ag, 'wallet_credited', { amount: deposit.amount, code: deposit.c, depositId: deposit.id });
++    }
++  }
+   if (approve) {
+     if (deposit.depositType === 'public_coins') {
+       if (deposit.userId) {
+@@ -3494,6 +3862,7 @@ app.post('/api/admin/providers/:id/blacklist', requireAdmin, (req, res) => {
+   const nextBlacklisted = Boolean(req.body?.blacklisted);
+   provider.blacklisted = nextBlacklisted;
+   provider.status = nextBlacklisted ? 'blacklisted' : 'active';
++  if (provider.kind === 'agency') logAgencyAudit(provider, nextBlacklisted ? 'agency_suspended' : 'agency_reactivated');
+   if (nextBlacklisted) {
+     provider.isLive = false;
+   } else {
+@@ -3553,7 +3922,7 @@ app.post('/api/admin/providers/:id/expire', requireAdmin, (req, res) => {
+       provider.userId,
+       providerId,
+       'Subscription expired',
+-      'Your monthly subscription has expired. Only Wallet and Notifications are available until you renew (KES 250).'
++      `Your monthly subscription has expired. Only Wallet and Notifications are available until you renew (KES ${subscriptionCostFor(provider)}).`
+     );
+   }
+ 
+diff --git a/src/AgencyUI.tsx b/src/AgencyUI.tsx
+new file mode 100644
+index 0000000..16942b0
+--- /dev/null
++++ b/src/AgencyUI.tsx
+@@ -0,0 +1,591 @@
++import { useEffect, useState } from 'react';
++
++// ---------------------------------------------------------------------------
++// Types
++// ---------------------------------------------------------------------------
++export interface AgencyBranch {
++  label: string;
++  lat: number;
++  lng: number;
++}
++
++export interface AgencyDetails {
++  description: string;
++  country: string;
++  state: string;
++  city: string;
++  address: string;
++  lat: number;
++  lng: number;
++  branches: AgencyBranch[];
++  phone: string;
++  whatsapp: string;
++  thumbnail: string;
++  approvalStatus: 'pending' | 'approved' | 'rejected';
++  published: boolean;
++}
++
++export interface AgencyPublic extends AgencyDetails {
++  id: number;
++  name: string;
++}
++
++export interface AgencyAdminItem extends AgencyPublic {
++  userId: string | null;
++  balance: number;
++  subscribed: boolean;
++  subscriptionExpiresAt: number | null;
++  blacklisted: boolean;
++  pendingDeposits: number;
++}
++
++export interface AgencyAuditItem {
++  id: number;
++  at: number;
++  agencyId: number;
++  agencyName: string;
++  action: string;
++  amount?: number;
++  code?: string;
++  expiresAt?: number;
++}
++
++type ApiFetch = <T>(url: string, options?: RequestInit) => Promise<T>;
++
++const BLUE = '#2563EB';
++
++const ACTION_LABELS: Record<string, string> = {
++  agency_registered: 'Agency registered',
++  agency_updated: 'Details updated',
++  deposit_submitted: 'Deposit submitted',
++  deposit_approved: 'Deposit approved',
++  deposit_rejected: 'Deposit rejected',
++  wallet_credited: 'Wallet credited',
++  subscription_paid: 'Subscription paid',
++  registration_approved: 'Registration approved',
++  registration_rejected: 'Registration rejected',
++  agency_suspended: 'Suspended by admin',
++  agency_reactivated: 'Reactivated by admin',
++};
++
++function fmtDate(ms: number): string {
++  return new Date(ms).toLocaleString();
++}
++
++function waLink(num: string): string {
++  return `https://wa.me/${num.replace(/\D/g, '')}`;
++}
++
++// ---------------------------------------------------------------------------
++// Image: resize to a small JPEG thumbnail (max 320px, under ~60 KB)
++// ---------------------------------------------------------------------------
++export function compressThumbnail(file: File): Promise<string> {
++  return new Promise((resolve, reject) => {
++    const reader = new FileReader();
++    reader.onerror = () => reject(new Error('Could not read file'));
++    reader.onload = () => {
++      const img = new Image();
++      img.onerror = () => reject(new Error('Invalid image file'));
++      img.onload = () => {
++        const scale = Math.min(1, 320 / Math.max(img.width, img.height));
++        const w = Math.max(1, Math.round(img.width * scale));
++        const h = Math.max(1, Math.round(img.height * scale));
++        const canvas = document.createElement('canvas');
++        canvas.width = w;
++        canvas.height = h;
++        const ctx = canvas.getContext('2d');
++        if (!ctx) {
++          reject(new Error('Canvas unavailable'));
++          return;
++        }
++        ctx.fillStyle = '#ffffff';
++        ctx.fillRect(0, 0, w, h);
++        ctx.drawImage(img, 0, 0, w, h);
++        let quality = 0.72;
++        let out = canvas.toDataURL('image/jpeg', quality);
++        while (out.length > 60000 && quality > 0.3) {
++          quality -= 0.1;
++          out = canvas.toDataURL('image/jpeg', quality);
++        }
++        resolve(out);
++      };
++      img.src = String(reader.result);
++    };
++    reader.readAsDataURL(file);
++  });
++}
++
++// ---------------------------------------------------------------------------
++// Register / edit form
++// ---------------------------------------------------------------------------
++interface BranchDraft {
++  label: string;
++  lat: string;
++  lng: string;
++}
++
++export function AgencyForm({
++  mode,
++  initial,
++  apiFetch,
++  toast,
++  onClose,
++  onSaved,
++}: {
++  mode: 'register' | 'edit';
++  initial?: AgencyPublic | null;
++  apiFetch: ApiFetch;
++  toast: (t: string) => void;
++  onClose: () => void;
++  onSaved: (res: { token?: string; user?: unknown }) => void;
++}) {
++  const [name, setName] = useState(initial?.name || '');
++  const [description, setDescription] = useState(initial?.description || '');
++  const [country, setCountry] = useState(initial?.country || 'Kenya');
++  const [stateName, setStateName] = useState(initial?.state || '');
++  const [city, setCity] = useState(initial?.city || '');
++  const [address, setAddress] = useState(initial?.address || '');
++  const [lat, setLat] = useState(initial ? String(initial.lat) : '');
++  const [lng, setLng] = useState(initial ? String(initial.lng) : '');
++  const [phone, setPhone] = useState(initial?.phone || '');
++  const [whatsapp, setWhatsapp] = useState(initial?.whatsapp || '');
++  const [thumbnail, setThumbnail] = useState(initial?.thumbnail || '');
++  const [branches, setBranches] = useState<BranchDraft[]>(
++    (initial?.branches || []).map((b) => ({ label: b.label, lat: String(b.lat), lng: String(b.lng) }))
++  );
++  const [busy, setBusy] = useState(false);
++
++  const useMyLocation = (apply: (la: string, ln: string) => void) => {
++    if (!navigator.geolocation) {
++      toast('Location is not available on this device');
++      return;
++    }
++    navigator.geolocation.getCurrentPosition(
++      (pos) => apply(pos.coords.latitude.toFixed(6), pos.coords.longitude.toFixed(6)),
++      () => toast('Could not read your location. Type the coordinates instead.'),
++      { enableHighAccuracy: true, timeout: 10000 }
++    );
++  };
++
++  const pickImage = async (e: React.ChangeEvent<HTMLInputElement>) => {
++    const file = e.target.files?.[0];
++    e.target.value = '';
++    if (!file) return;
++    try {
++      setThumbnail(await compressThumbnail(file));
++    } catch (err) {
++      toast(err instanceof Error ? err.message : 'Could not use that image');
++    }
++  };
++
++  const submit = async () => {
++    if (busy) return;
++    setBusy(true);
++    try {
++      const body = JSON.stringify({
++        name,
++        description,
++        country,
++        state: stateName,
++        city,
++        address,
++        lat: lat.trim(),
++        lng: lng.trim(),
++        phone,
++        whatsapp,
++        thumbnail,
++        branches: branches.map((b) => ({ label: b.label, lat: b.lat.trim(), lng: b.lng.trim() })),
++      });
++      const res = await apiFetch<{ token?: string; user?: unknown }>(
++        mode === 'register' ? '/api/agencies/register' : '/api/agencies/update',
++        { method: 'POST', body }
++      );
++      toast(mode === 'register' ? 'Agency registered. Deposit and subscribe from your Wallet.' : 'Agency details saved');
++      onSaved(res);
++    } catch (err) {
++      toast(err instanceof Error ? err.message : 'Could not save agency');
++    } finally {
++      setBusy(false);
++    }
++  };
++
++  const coordRow = (
++    la: string,
++    ln: string,
++    setLa: (v: string) => void,
++    setLn: (v: string) => void,
++    extra?: React.ReactNode
++  ) => (
++    <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
++      <input className="pop-input" placeholder="Latitude" inputMode="decimal" value={la} onChange={(e) => setLa(e.target.value)} />
++      <input className="pop-input" placeholder="Longitude" inputMode="decimal" value={ln} onChange={(e) => setLn(e.target.value)} />
++      <button type="button" className="chip" title="Use my current location" onClick={() => useMyLocation((a, b) => { setLa(a); setLn(b); })}>
++        📍
++      </button>
++      {extra}
++    </div>
++  );
++
++  return (
++    <div className="pop-modal-backdrop" role="dialog" aria-modal="true" aria-label="Agency form">
++      <div className="pop-modal" style={{ maxHeight: '92vh', overflowY: 'auto' }}>
++        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
++          <h1 style={{ margin: 0 }}>{mode === 'register' ? 'Register Agency' : 'Edit Agency'}</h1>
++          <button type="button" className="chip" onClick={onClose} aria-label="Close">×</button>
++        </div>
++        {mode === 'register' && (
++          <div className="mut" style={{ margin: '6px 0 10px' }}>
++            Agency subscription is KES 750 per month, paid from your private wallet after an admin-approved M-Pesa deposit.
++          </div>
++        )}
++        <input className="pop-input" placeholder="Agency name" value={name} onChange={(e) => setName(e.target.value)} />
++        <textarea
++          className="pop-input"
++          placeholder="What does your agency do?"
++          rows={3}
++          maxLength={500}
++          value={description}
++          onChange={(e) => setDescription(e.target.value)}
++        />
++        <div className="grid" style={{ marginTop: 0 }}>
++          <input className="pop-input" placeholder="Country" value={country} onChange={(e) => setCountry(e.target.value)} />
++          <input className="pop-input" placeholder="State / County" value={stateName} onChange={(e) => setStateName(e.target.value)} />
++        </div>
++        <input className="pop-input" placeholder="City" value={city} onChange={(e) => setCity(e.target.value)} />
++        <input className="pop-input" placeholder="Exact physical location (street, building, floor)" value={address} onChange={(e) => setAddress(e.target.value)} />
++
++        <div className="mut" style={{ marginTop: '8px' }}>Main branch GPS</div>
++        {coordRow(lat, lng, setLat, setLng)}
++
++        <div className="mut" style={{ marginTop: '10px' }}>Additional branches (max 10)</div>
++        {branches.map((b, i) => (
++          <div key={i} style={{ border: '1px solid var(--line)', borderRadius: '12px', padding: '8px', marginTop: '6px' }}>
++            <input
++              className="pop-input"
++              placeholder={`Branch ${i + 1} name`}
++              value={b.label}
++              onChange={(e) => setBranches((prev) => prev.map((x, j) => (j === i ? { ...x, label: e.target.value } : x)))}
++            />
++            {coordRow(
++              b.lat,
++              b.lng,
++              (v) => setBranches((prev) => prev.map((x, j) => (j === i ? { ...x, lat: v } : x))),
++              (v) => setBranches((prev) => prev.map((x, j) => (j === i ? { ...x, lng: v } : x))),
++              <button type="button" className="chip" aria-label="Remove branch" onClick={() => setBranches((prev) => prev.filter((_, j) => j !== i))}>
++                🗑
++              </button>
++            )}
++          </div>
++        ))}
++        {branches.length < 10 && (
++          <button type="button" className="btn ghost sm" style={{ marginTop: '6px' }} onClick={() => setBranches((prev) => [...prev, { label: '', lat: '', lng: '' }])}>
++            + Add branch
++          </button>
++        )}
++
++        <div className="grid" style={{ marginTop: '10px' }}>
++          <input className="pop-input" placeholder="Telephone" inputMode="tel" value={phone} onChange={(e) => setPhone(e.target.value)} />
++          <input className="pop-input" placeholder="WhatsApp number" inputMode="tel" value={whatsapp} onChange={(e) => setWhatsapp(e.target.value)} />
++        </div>
++
++        <div className="mut" style={{ marginTop: '8px' }}>Advert thumbnail (auto-resized to a small image)</div>
++        {thumbnail && (
++          <img src={thumbnail} alt="Advert thumbnail preview" style={{ width: '96px', height: '96px', objectFit: 'cover', borderRadius: '12px', margin: '6px 0', display: 'block' }} />
++        )}
++        <input type="file" accept="image/*" onChange={pickImage} style={{ margin: '4px 0 10px' }} />
++
++        <button type="button" className="btn" disabled={busy} onClick={submit}>
++          {busy ? 'Saving…' : mode === 'register' ? 'Register Agency' : 'Save changes'}
++        </button>
++      </div>
++    </div>
++  );
++}
++
++// ---------------------------------------------------------------------------
++// Public advert card -> full details
++// ---------------------------------------------------------------------------
++export function AgencyCardModal({ agency, onClose }: { agency: AgencyPublic; onClose: () => void }) {
++  const [full, setFull] = useState(false);
++  return (
++    <div
++      className="pop-modal-backdrop"
++      role="dialog"
++      aria-modal="true"
++      aria-label="Agency advert"
++      onClick={(e) => {
++        if (e.target === e.currentTarget) onClose();
++      }}
++    >
++      <div className="pop-modal" style={{ maxHeight: '90vh', overflowY: 'auto' }}>
++        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
++          <span className="badge-tag" style={{ background: BLUE, color: '#fff', border: '1px solid #fff' }}>● Agency</span>
++          <button type="button" className="chip" style={{ minHeight: '32px', padding: '4px 10px' }} onClick={onClose} aria-label="Close agency card">×</button>
++        </div>
++        <div style={{ display: 'flex', gap: '12px', marginTop: '10px', cursor: 'pointer' }} onClick={() => setFull((v) => !v)}>
++          {agency.thumbnail && (
++            <img src={agency.thumbnail} alt={`${agency.name} advert`} loading="lazy" style={{ width: '88px', height: '88px', objectFit: 'cover', borderRadius: '12px', flexShrink: 0 }} />
++          )}
++          <div style={{ minWidth: 0 }}>
++            <b style={{ fontSize: '17px' }}>{agency.name}</b>
++            <div className="mut">{agency.city}, {agency.country}</div>
++            <div style={{ marginTop: '4px' }}>{agency.description}</div>
++          </div>
++        </div>
++        <div className="grid" style={{ marginTop: '10px' }}>
++          <a className="btn sm" href={`tel:${agency.phone}`} style={{ textAlign: 'center', textDecoration: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>📞 Call</a>
++          <a className="btn ghost sm" href={waLink(agency.whatsapp)} target="_blank" rel="noopener noreferrer" style={{ textAlign: 'center', textDecoration: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>💬 WhatsApp</a>
++        </div>
++        <button type="button" className="btn ghost sm" style={{ marginTop: '8px' }} onClick={() => setFull((v) => !v)}>
++          {full ? 'Hide full details' : 'View full details'}
++        </button>
++        {full && (
++          <div style={{ marginTop: '10px' }}>
++            <div className="mut">Location</div>
++            <div>{agency.address}, {agency.city}, {agency.state}, {agency.country}</div>
++            <div className="mut" style={{ marginTop: '8px' }}>Telephone</div>
++            <div>{agency.phone}</div>
++            <div className="mut" style={{ marginTop: '8px' }}>WhatsApp</div>
++            <div>{agency.whatsapp}</div>
++            <div className="mut" style={{ marginTop: '8px' }}>Branches</div>
++            <div>Main branch · {agency.lat.toFixed(5)}, {agency.lng.toFixed(5)}</div>
++            {agency.branches.map((b, i) => (
++              <div key={i}>{b.label} · {b.lat.toFixed(5)}, {b.lng.toFixed(5)}</div>
++            ))}
++          </div>
++        )}
++      </div>
++    </div>
++  );
++}
++
++// ---------------------------------------------------------------------------
++// Directory category "Agency"
++// ---------------------------------------------------------------------------
++export function AgencyList({
++  agencies,
++  onOpen,
++  onClose,
++}: {
++  agencies: AgencyPublic[];
++  onOpen: (id: number) => void;
++  onClose: () => void;
++}) {
++  return (
++    <div className="pop-modal-backdrop" role="dialog" aria-modal="true" aria-label="Agency directory">
++      <div className="pop-modal" style={{ maxHeight: '90vh', overflowY: 'auto' }}>
++        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
++          <h1 style={{ margin: 0 }}>Agency</h1>
++          <button type="button" className="chip" onClick={onClose} aria-label="Close">×</button>
++        </div>
++        {agencies.length === 0 && <div className="mut" style={{ marginTop: '10px' }}>No agencies are advertising right now.</div>}
++        {agencies.map((a) => (
++          <button
++            key={a.id}
++            type="button"
++            className="card"
++            style={{ display: 'flex', gap: '10px', width: '100%', textAlign: 'left', marginTop: '8px', cursor: 'pointer' }}
++            onClick={() => onOpen(a.id)}
++          >
++            {a.thumbnail && <img src={a.thumbnail} alt="" loading="lazy" style={{ width: '56px', height: '56px', objectFit: 'cover', borderRadius: '10px', flexShrink: 0 }} />}
++            <span style={{ minWidth: 0 }}>
++              <b>{a.name}</b>
++              <span className="mut" style={{ display: 'block' }}>{a.city}, {a.country}</span>
++              <span style={{ display: 'block', fontSize: '13px' }}>{a.description.slice(0, 80)}{a.description.length > 80 ? '…' : ''}</span>
++            </span>
++          </button>
++        ))}
++      </div>
++    </div>
++  );
++}
++
++// ---------------------------------------------------------------------------
++// Agency owner home (wallet / deposit / subscribe live in the existing Wallet tab)
++// ---------------------------------------------------------------------------
++export function AgencyOwnerPanel({
++  agency,
++  name,
++  balance,
++  subscribed,
++  daysLeft,
++  subCost,
++  apiFetch,
++  historyKey,
++  onEdit,
++  onWallet,
++}: {
++  agency: AgencyDetails;
++  name: string;
++  balance: number;
++  subscribed: boolean;
++  daysLeft: number;
++  subCost: number;
++  apiFetch: ApiFetch;
++  historyKey: string;
++  onEdit: () => void;
++  onWallet?: () => void;
++}) {
++  const [history, setHistory] = useState<AgencyAuditItem[]>([]);
++  useEffect(() => {
++    let live = true;
++    apiFetch<{ history: AgencyAuditItem[] }>('/api/agencies/history')
++      .then((r) => live && setHistory(r.history || []))
++      .catch(() => undefined);
++    return () => {
++      live = false;
++    };
++  }, [apiFetch, historyKey]);
++
++  const statusText =
++    agency.approvalStatus === 'rejected'
++      ? 'Registration rejected by admin'
++      : agency.published
++        ? 'Advert is live on the Agency list and map'
++        : agency.approvalStatus === 'pending'
++          ? 'Waiting for admin approval'
++          : !subscribed
++            ? `Approved. Subscribe (KES ${subCost}) to publish`
++            : 'Advert hidden';
++
++  return (
++    <>
++      <div className="row" style={{ border: 0, padding: 0 }}>
++        <div className="grow">
++          <h1>{name}</h1>
++          <div className="mut">Agency dashboard</div>
++        </div>
++        <span className="badge-tag" style={{ background: BLUE, color: '#fff', border: '1px solid #fff' }}>● Agency</span>
++      </div>
++      <div className="card" style={{ marginTop: '8px' }}>
++        <div className="mut">Status</div>
++        <b style={{ color: agency.published ? 'var(--ok)' : 'var(--warn)' }}>{statusText}</b>
++        <div className="mut" style={{ marginTop: '6px' }}>
++          Subscription: {subscribed ? `active · ${daysLeft} days left` : 'inactive'} · Wallet: KES {balance}
++        </div>
++      </div>
++      <div className="grid">
++        {onWallet && <button className="btn sm" onClick={onWallet}>Wallet · Deposit · Subscribe</button>}
++        <button className="btn ghost sm" onClick={onEdit}>Edit agency &amp; branches</button>
++      </div>
++      <div className="card" style={{ marginTop: '10px' }}>
++        <div className="mut">Contacts</div>
++        <div>📞 {agency.phone} · 💬 {agency.whatsapp}</div>
++        <div className="mut" style={{ marginTop: '6px' }}>Locations</div>
++        <div>Main · {agency.lat.toFixed(5)}, {agency.lng.toFixed(5)}</div>
++        {agency.branches.map((b, i) => (
++          <div key={i}>{b.label} · {b.lat.toFixed(5)}, {b.lng.toFixed(5)}</div>
++        ))}
++      </div>
++      <h1 style={{ marginTop: '14px', fontSize: '16px' }}>Payment &amp; subscription history</h1>
++      {history.length === 0 && <div className="mut">Nothing yet.</div>}
++      {history.map((h) => (
++        <div key={h.id} className="row" style={{ borderBottom: '1px solid var(--line)' }}>
++          <div className="grow">
++            <b>{ACTION_LABELS[h.action] || h.action}</b>
++            <div className="mut">{fmtDate(h.at)}{h.code ? ` · ${h.code}` : ''}</div>
++          </div>
++          {typeof h.amount === 'number' && <b>KES {h.amount}</b>}
++        </div>
++      ))}
++    </>
++  );
++}
++
++// ---------------------------------------------------------------------------
++// Admin panel (deposits are approved in the existing deposits list; they are labelled "(Agency)")
++// ---------------------------------------------------------------------------
++export function AgencyAdminPanel({
++  agencies,
++  audit,
++  revenue,
++  apiFetch,
++  toast,
++  onChanged,
++}: {
++  agencies: AgencyAdminItem[];
++  audit: AgencyAuditItem[];
++  revenue: number;
++  apiFetch: ApiFetch;
++  toast: (t: string) => void;
++  onChanged: () => void;
++}) {
++  const [showAudit, setShowAudit] = useState(false);
++
++  const act = async (url: string, body: unknown, okMsg: string) => {
++    try {
++      await apiFetch(url, { method: 'POST', body: JSON.stringify(body) });
++      toast(okMsg);
++      onChanged();
++    } catch (err) {
++      toast(err instanceof Error ? err.message : 'Action failed');
++    }
++  };
++
++  const mapLink = (lat: number, lng: number) => `https://www.openstreetmap.org/?mlat=${lat}&mlon=${lng}#map=16/${lat}/${lng}`;
++
++  return (
++    <div style={{ marginTop: '18px' }}>
++      <h1>Agencies ({agencies.length})</h1>
++      <div className="card">
++        <div className="mut">Agency subscription revenue</div>
++        <b>KES {revenue}</b>
++        <div className="mut" style={{ marginTop: '4px' }}>
++          Agency M-Pesa deposits appear in the provider deposits list above, labelled “(Agency)”. Approve or decline them there.
++        </div>
++      </div>
++      {agencies.length === 0 && <div className="mut" style={{ marginTop: '8px' }}>No agencies registered yet.</div>}
++      {agencies.map((a) => (
++        <div key={a.id} className="card" style={{ marginTop: '8px' }}>
++          <div style={{ display: 'flex', gap: '10px' }}>
++            {a.thumbnail && <img src={a.thumbnail} alt="" loading="lazy" style={{ width: '48px', height: '48px', objectFit: 'cover', borderRadius: '10px' }} />}
++            <div style={{ minWidth: 0 }}>
++              <b>{a.name}</b>
++              <div className="mut">{a.city}, {a.country} · {a.phone}</div>
++              <div className="mut">
++                {a.approvalStatus.toUpperCase()}
++                {a.blacklisted ? ' · SUSPENDED' : ''} · Wallet KES {a.balance} ·{' '}
++                {a.subscribed && a.subscriptionExpiresAt ? `Subscribed until ${new Date(a.subscriptionExpiresAt).toLocaleDateString()}` : 'Not subscribed'}
++                {a.pendingDeposits ? ` · ${a.pendingDeposits} pending deposit(s)` : ''}
++              </div>
++            </div>
++          </div>
++          <div className="mut" style={{ marginTop: '6px' }}>
++            Branches:{' '}
++            <a href={mapLink(a.lat, a.lng)} target="_blank" rel="noopener noreferrer">Main</a>
++            {a.branches.map((b, i) => (
++              <span key={i}> · <a href={mapLink(b.lat, b.lng)} target="_blank" rel="noopener noreferrer">{b.label}</a></span>
++            ))}
++          </div>
++          <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', marginTop: '8px' }}>
++            {a.approvalStatus !== 'approved' && (
++              <button className="btn sm" onClick={() => act(`/api/admin/agencies/${a.id}/review`, { approve: true }, 'Agency approved')}>Approve</button>
++            )}
++            {a.approvalStatus !== 'rejected' && (
++              <button className="btn ghost sm" onClick={() => act(`/api/admin/agencies/${a.id}/review`, { approve: false }, 'Agency rejected')}>Reject</button>
++            )}
++            <button
++              className="btn ghost sm"
++              onClick={() => act(`/api/admin/providers/${a.id}/blacklist`, { blacklisted: !a.blacklisted }, a.blacklisted ? 'Agency reactivated' : 'Agency suspended')}
++            >
++              {a.blacklisted ? 'Reactivate' : 'Suspend'}
++            </button>
++          </div>
++        </div>
++      ))}
++      <button className="btn ghost sm" style={{ marginTop: '10px' }} onClick={() => setShowAudit((v) => !v)}>
++        {showAudit ? 'Hide' : 'Show'} agency audit trail
++      </button>
++      {showAudit &&
++        audit.map((e) => (
++          <div key={e.id} className="row" style={{ borderBottom: '1px solid var(--line)' }}>
++            <div className="grow">
++              <b>{e.agencyName}</b> · {ACTION_LABELS[e.action] || e.action}
++              <div className="mut">{fmtDate(e.at)}{e.code ? ` · ${e.code}` : ''}</div>
++            </div>
++            {typeof e.amount === 'number' && <b>KES {e.amount}</b>}
++          </div>
++        ))}
++    </div>
++  );
++}
+diff --git a/src/App.tsx b/src/App.tsx
+index 1d80982..eb12419 100644
+--- a/src/App.tsx
++++ b/src/App.tsx
+@@ -7,6 +7,17 @@ import {
+   NAIROBI_CENTER,
+   type NearbySocketUser,
+ } from './components/LyftMap';
++import {
++  AgencyAdminPanel,
++  AgencyCardModal,
++  AgencyForm,
++  AgencyList,
++  AgencyOwnerPanel,
++  type AgencyAdminItem,
++  type AgencyAuditItem,
++  type AgencyDetails,
++  type AgencyPublic,
++} from './AgencyUI';
+ 
+ type Role = 'public' | 'provider' | 'admin';
+ type PublicStage = 'home' | 'profile' | 'order' | 'search' | 'arrive' | 'serve' | 'done';
+@@ -20,6 +31,9 @@ interface PhotoItem {
+ }
+ 
+ interface Provider {
++  kind?: string;
++  subCost?: number;
++  agency?: AgencyDetails;
+   id: number;
+   userId: string | null;
+   n: string;
+@@ -385,6 +399,13 @@ export default function App() {
+   const [myWithdrawals, setMyWithdrawals] = useState<WithdrawalItem[]>([]);
+   const [myCoinTransfers, setMyCoinTransfers] = useState<CoinTransferItem[]>([]);
+   const [myProviderProfile, setMyProviderProfile] = useState<Provider | null>(null);
++  const [agencies, setAgencies] = useState<AgencyPublic[]>([]);
++  const [agencyFormMode, setAgencyFormMode] = useState<null | 'register' | 'edit'>(null);
++  const [agencyViewId, setAgencyViewId] = useState<number | null>(null);
++  const [agencyListOpen, setAgencyListOpen] = useState(false);
++  const [adminAgencies, setAdminAgencies] = useState<AgencyAdminItem[]>([]);
++  const [adminAgencyAudit, setAdminAgencyAudit] = useState<AgencyAuditItem[]>([]);
++  const [adminAgencyRevenue, setAdminAgencyRevenue] = useState(0);
+   const [providerDash, setProviderDash] = useState<{
+     earnings: number;
+     jobs: number;
+@@ -634,6 +655,7 @@ export default function App() {
+           activity?: ActivityItem[];
+           incomingOffers?: OfferItem[];
+           recentChats?: RecentChatItem[];
++          agencies?: AgencyPublic[];
+           nearbyCustomers?: MapCustomer[];
+           notifications?: ProviderNotification[];
+           myDeposits?: MyDepositItem[];
+@@ -644,6 +666,7 @@ export default function App() {
+         }>('/api/bootstrap', {}, overrideToken);
+ 
+         setProviders(data.providers);
++        setAgencies(data.agencies || []);
+         setAlerts(data.alerts);
+         if (data.user) {
+           setUser(data.user);
+@@ -700,7 +723,13 @@ export default function App() {
+           providers: AdminProviderItem[];
+           stats: AdminStats;
+           banking?: BankingSummary;
++          agencies?: AgencyAdminItem[];
++          agencyAudit?: AgencyAuditItem[];
++          agencyRevenue?: number;
+         }>('/api/admin/dashboard', {}, overrideToken);
++        setAdminAgencies(data.agencies || []);
++        setAdminAgencyAudit(data.agencyAudit || []);
++        setAdminAgencyRevenue(data.agencyRevenue || 0);
+         const provDeps =
+           data.pendingProviderDeposits ||
+           (data.pendingDeposits || []).filter((d) => d.depositType !== 'public_coins');
+@@ -949,6 +978,8 @@ export default function App() {
+   // When a service provider's subscription is expired, force tab to Wallet or Notifications
+   const providerExpired =
+     activeRole === 'provider' && Boolean(myProviderProfile) && !providerDash.subscribed;
++  const subCost = myProviderProfile?.subCost ?? 250;
++  const isAgencyOwner = activeRole === 'provider' && myProviderProfile?.kind === 'agency';
+ 
+   useEffect(() => {
+     if (providerExpired && tab !== 'wal' && tab !== 'notif') {
+@@ -1943,15 +1974,19 @@ export default function App() {
+       setTab('wal');
+       return;
+     }
+-    if (currentBalance < 250) {
+-      toast(`Insufficient wallet balance (${currentBalance} Coins). Deposit at least KES 250 in your wallet to proceed.`);
++    if (currentBalance < subCost) {
++      toast(`Insufficient wallet balance (${currentBalance} Coins). Deposit at least KES ${subCost} in your wallet to proceed.`);
+       setTab('wal');
+       return;
+     }
+     try {
+       await apiFetch('/api/wallet/subscribe', { method: 'POST' });
+       await refreshBootstrap();
+-      toast('Subscription active! Now click POST to appear on the map & service provider list.');
++      toast(
++        myProviderProfile?.kind === 'agency'
++          ? 'Subscription active! Your agency advert is published once admin approves it.'
++          : 'Subscription active! Now click POST to appear on the map & service provider list.'
++      );
+     } catch (err) {
+       toast(err instanceof Error ? err.message : 'Could not activate subscription');
+     }
+@@ -2190,6 +2225,21 @@ export default function App() {
+         : [['home', 'Admin']];
+ 
+   const alertCount = publicAlerts.length + incomingOffers.length + recentChats.length;
++  const agencyOwnerPanel =
++    isAgencyOwner && myProviderProfile?.agency ? (
++      <AgencyOwnerPanel
++        agency={myProviderProfile.agency}
++        name={myProviderProfile.n}
++        balance={providerDash.balance ?? 0}
++        subscribed={providerDash.subscribed}
++        daysLeft={providerDash.daysLeft ?? 0}
++        subCost={subCost}
++        apiFetch={apiFetch}
++        historyKey={`${providerDash.balance}-${providerDash.subscribed}-${myDeposits.map((d) => d.status).join('')}`}
++        onEdit={() => setAgencyFormMode('edit')}
++        onWallet={providerExpired ? undefined : () => setTab('wal')}
++      />
++    ) : null;
+   const providerFirstName = ((myProviderProfile && myProviderProfile.n) || (user && user.name) || 'Friend')
+     .split(' ')[0]
+     .toUpperCase();
+@@ -2209,6 +2259,11 @@ export default function App() {
+           invisible={Boolean(user?.invisible)}
+           providerSubscribed={providerDash.subscribed}
+           providers={providers}
++          agencies={agencies}
++          onPickAgency={(id) => {
++            setAgencyListOpen(false);
++            setAgencyViewId(id);
++          }}
+           nearbyUsers={nearbyUsers}
+           nearbyCustomers={nearbyCustomers}
+           selectedCustomerId={selectedCustomer?.id ?? null}
+@@ -3105,6 +3160,9 @@ export default function App() {
+                 <div className="mut">Service providers within 100 m</div>
+               </div>
+               <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
++                <button className="chip" onClick={() => setAgencyListOpen(true)} title="Agency directory">
++                  🏢 Agency ({agencies.length})
++                </button>
+                 <button
+                   className={`chip${publicSettingsOpen ? ' on' : ''}`}
+                   onClick={() => setPublicSettingsOpen((v) => !v)}
+@@ -3945,12 +4003,18 @@ export default function App() {
+             <button className="btn" onClick={handleSaveProfile}>
+               Save profile &amp; go to Wallet
+             </button>
++            <button className="btn ghost" style={{ marginTop: '8px' }} onClick={() => setAgencyFormMode('register')}>
++              🏢 Register Agency instead
++            </button>
+           </>
+         )}
+ 
++        {user && tab === 'home' && agencyOwnerPanel}
++
+         {user &&
+           activeRole === 'provider' &&
+           myProviderProfile &&
++          myProviderProfile.kind !== 'agency' &&
+           tab === 'home' &&
+           !providerExpired &&
+           overlay === 'cust_chat' &&
+@@ -4001,6 +4065,7 @@ export default function App() {
+         {user &&
+           activeRole === 'provider' &&
+           myProviderProfile &&
++          myProviderProfile.kind !== 'agency' &&
+           tab === 'home' &&
+           !providerExpired &&
+           overlay === 'cust_offer' &&
+@@ -4038,6 +4103,7 @@ export default function App() {
+         {user &&
+           activeRole === 'provider' &&
+           myProviderProfile &&
++          myProviderProfile.kind !== 'agency' &&
+           tab === 'home' &&
+           !providerExpired &&
+           !overlay && (
+@@ -4377,6 +4443,7 @@ export default function App() {
+ 
+         {user && activeRole === 'provider' && myProviderProfile && tab === 'wal' && (
+           <>
++            {providerExpired && agencyOwnerPanel}
+             <h1>My wallet</h1>
+             {providerDash.blacklisted && (
+               <div className="card" style={{ marginBottom: '10px', border: '1px solid var(--warn)' }}>
+@@ -4390,7 +4457,7 @@ export default function App() {
+               <div className="card" style={{ marginBottom: '10px', border: '1px solid var(--warn)' }}>
+                 <b style={{ color: 'var(--warn)' }}>Subscription required / expired</b>
+                 <div className="mut" style={{ marginTop: '4px' }}>
+-                  Only Wallet and Alerts are accessible until you subscribe (KES 250/mo). Public
++                  Only Wallet and Alerts are accessible until you subscribe (KES {subCost}/mo). Public
+                   customers cannot see your contact or chat with you.
+                 </div>
+               </div>
+@@ -4414,22 +4481,22 @@ export default function App() {
+               style={{ display: 'flex', justifyContent: 'space-between', marginTop: '10px' }}
+             >
+               <span>Monthly subscription</span>
+-              <b>KES 250 (250 Coins)</b>
++              <b>KES {subCost} ({subCost} Coins)</b>
+             </div>
+             <p className="mut" style={{ marginTop: '10px' }}>
+               Deposit via manual M-Pesa or receive coin gifts from clients. Coins credit your
+               wallet automatically (1 Coin = KES 1) and can pay subscriptions or be withdrawn into cash.
+             </p>
+-            {(providerDash.balance ?? 0) < 250 && (
++            {(providerDash.balance ?? 0) < subCost && (
+               <div className="card" style={{ marginTop: '10px', border: '1px solid var(--warn)' }}>
+                 <b style={{ color: 'var(--warn)' }}>
+                   {(providerDash.balance ?? 0) <= 0
+                     ? 'Wallet is 0 Coins — Deposit required'
+-                    : `Need 250 Coins (have ${providerDash.balance})`}
++                    : `Need ${subCost} Coins (have ${providerDash.balance})`}
+                 </b>
+                 <div className="mut" style={{ marginTop: '4px' }}>
+                   You cannot subscribe when your wallet has insufficient funds. Please deposit at
+-                  least KES 250 in your wallet to proceed.
++                  least KES {subCost} in your wallet to proceed.
+                 </div>
+               </div>
+             )}
+@@ -4437,7 +4504,7 @@ export default function App() {
+               <button
+                 className="btn ghost sm"
+                 onClick={() => {
+-                  setDepositAmount('250');
++                  setDepositAmount(String(subCost));
+                   setDepositModalOpen(true);
+                 }}
+               >
+@@ -4445,10 +4512,10 @@ export default function App() {
+               </button>
+               <button
+                 className="btn sm"
+-                style={{ opacity: providerDash.balance >= 250 ? 1 : 0.5 }}
++                style={{ opacity: providerDash.balance >= subCost ? 1 : 0.5 }}
+                 onClick={handleSubscribe}
+               >
+-                {providerDash.subscribed ? 'Renew (250)' : 'Subscribe (250)'}
++                {providerDash.subscribed ? `Renew (${subCost})` : `Subscribe (${subCost})`}
+               </button>
+             </div>
+             <button
+@@ -4463,7 +4530,7 @@ export default function App() {
+               Withdraw coins to cash (M-Pesa)
+             </button>
+ 
+-            {providerDash.subscribed && (
++            {providerDash.subscribed && !isAgencyOwner && (
+               <div
+                 className="card"
+                 style={{
+@@ -5056,6 +5123,14 @@ export default function App() {
+                 )}
+               </>
+             )}
++            <AgencyAdminPanel
++              agencies={adminAgencies}
++              audit={adminAgencyAudit}
++              revenue={adminAgencyRevenue}
++              apiFetch={apiFetch}
++              toast={toast}
++              onChanged={() => fetchAdminDashboard()}
++            />
+           </>
+         )}
+       </div>
+@@ -5146,6 +5221,46 @@ export default function App() {
+         </div>
+       )}
+ 
++      {agencyListOpen && (
++        <AgencyList
++          agencies={agencies}
++          onClose={() => setAgencyListOpen(false)}
++          onOpen={(id) => {
++            setAgencyListOpen(false);
++            setAgencyViewId(id);
++          }}
++        />
++      )}
++      {agencyViewId !== null && agencies.find((a) => a.id === agencyViewId) && (
++        <AgencyCardModal agency={agencies.find((a) => a.id === agencyViewId)!} onClose={() => setAgencyViewId(null)} />
++      )}
++      {agencyFormMode && (
++        <AgencyForm
++          mode={agencyFormMode}
++          initial={
++            agencyFormMode === 'edit' && myProviderProfile?.agency
++              ? { id: myProviderProfile.id, name: myProviderProfile.n, ...myProviderProfile.agency }
++              : null
++          }
++          apiFetch={apiFetch}
++          toast={toast}
++          onClose={() => setAgencyFormMode(null)}
++          onSaved={async (res) => {
++            const r = res as { token?: string; user?: UserSession };
++            setAgencyFormMode(null);
++            if (r.token && r.user) {
++              tokenRef.current = r.token;
++              setToken(r.token);
++              setUser(r.user);
++              setTab('home');
++              await refreshBootstrap(r.token);
++            } else {
++              await refreshBootstrap();
++            }
++          }}
++        />
++      )}
++
+       {/* Red Service Provider Map Pin Summary Card Modal */}
+       {pinModalProvider && (
+         <div
+diff --git a/src/components/LyftMap.tsx b/src/components/LyftMap.tsx
+index 0034beb..396b97b 100644
+--- a/src/components/LyftMap.tsx
++++ b/src/components/LyftMap.tsx
+@@ -7,6 +7,14 @@ maplibregl.setWorkerUrl('/maplibre-gl-worker.mjs');
+ export const OPENFREEMAP_STYLE_URL = 'https://tiles.openfreemap.org/styles/liberty';
+ export const NAIROBI_CENTER = { lat: -1.2921, lng: 36.8219 };
+ 
++export interface MapAgency {
++  id: number;
++  name: string;
++  lat: number;
++  lng: number;
++  branches: { label: string; lat: number; lng: number }[];
++}
++
+ export interface MapProvider {
+   id: number;
+   n: string;
+@@ -80,6 +88,8 @@ interface LyftMapProps {
+   invisible: boolean;
+   providerSubscribed: boolean;
+   providers: MapProvider[];
++  agencies?: MapAgency[];
++  onPickAgency?: (id: number) => void;
+   nearbyUsers: NearbySocketUser[];
+   nearbyCustomers: MapCustomer[];
+   selectedCustomerId: string | null;
+@@ -133,6 +143,8 @@ export function LyftMap({
+   invisible,
+   providerSubscribed,
+   providers,
++  agencies,
++  onPickAgency,
+   nearbyUsers,
+   nearbyCustomers,
+   selectedCustomerId,
+@@ -160,6 +172,7 @@ export function LyftMap({
+     new Map()
+   );
+   const staticMarkersRef = useRef<maplibregl.Marker[]>([]);
++  const agencyMarkersRef = useRef<maplibregl.Marker[]>([]);
+   const liveMarkerObjRef = useRef<maplibregl.Marker | null>(null);
+   const lastAutoCenteredRef = useRef<{ lat: number; lng: number }>({
+     lat: NAIROBI_CENTER.lat,
+@@ -245,6 +258,8 @@ export function LyftMap({
+       providerMarkersRef.current.clear();
+       staticMarkersRef.current.forEach((m) => m.remove());
+       staticMarkersRef.current = [];
++      agencyMarkersRef.current.forEach((m) => m.remove());
++      agencyMarkersRef.current = [];
+       liveMarkerObjRef.current?.remove();
+       liveMarkerObjRef.current = null;
+       map.remove();
+@@ -371,6 +386,28 @@ export function LyftMap({
+     }
+   }, [routeCoords, routeVisible]);
+ 
++  // Agency pins (BLUE): main branch + each additional branch. Only published agencies are sent by the server.
++  useEffect(() => {
++    const map = mapRef.current;
++    if (!map) return;
++    agencyMarkersRef.current.forEach((mk) => mk.remove());
++    agencyMarkersRef.current = [];
++    if (!isSignedIn || !agencies) return;
++    for (const a of agencies) {
++      const points = [{ lat: a.lat, lng: a.lng, label: a.name }, ...a.branches.map((b) => ({ lat: b.lat, lng: b.lng, label: `${a.name} · ${b.label}` }))];
++      for (const pt of points) {
++        const el = document.createElement('button');
++        el.type = 'button';
++        el.title = pt.label;
++        el.setAttribute('aria-label', `Agency: ${pt.label}`);
++        el.style.cssText =
++          'width:18px;height:18px;border-radius:50%;background:#2563EB;border:3px solid #fff;box-shadow:0 0 0 2px rgba(37,99,235,.45);padding:0;cursor:pointer;';
++        el.onclick = () => onPickAgency?.(a.id);
++        agencyMarkersRef.current.push(new maplibregl.Marker({ element: el, anchor: 'center' }).setLngLat([pt.lng, pt.lat]).addTo(map));
++      }
++    }
++  }, [agencies, isSignedIn, tab, activeRole, onPickAgency]);
++
+   // Interactive provider/customer profile markers for PopApp screens (smooth position updates)
+   useEffect(() => {
+     const map = mapRef.current;

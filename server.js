@@ -7,6 +7,7 @@ import { Server as SocketIOServer } from 'socket.io';
 
 const NAIROBI_CENTER = { lat: -1.2921, lng: 36.8219 };
 const SUBSCRIPTION_COST = 250;
+const AGENCY_SUBSCRIPTION_COST = 750;
 const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
 const SESSION_SECRET = crypto.randomBytes(32).toString('hex');
 
@@ -148,6 +149,8 @@ const liveShowAccess = new Map(); // `${userId}:${providerId}` -> { expiresAt, u
 const bankingEntries = [];
 const bankingArchives = [];
 const notifications = [];
+const agencyAudit = []; // audit trail for agency deposits, approvals, subscriptions, admin actions
+let nextAuditId = 1;
 const proximityAlertCooldown = new Map(); // `${publicUserId}:${providerUserId}` -> timestamp
 
 let adminPasscodeHash = null;
@@ -518,6 +521,57 @@ function isProviderSubscribed(row) {
   return Boolean(row && row.subscriptionExpiresAt && row.subscriptionExpiresAt > Date.now());
 }
 
+// Agencies are provider records with kind === 'agency': same wallet, deposits and subscription code.
+function subscriptionCostFor(row) {
+  return row && row.kind === 'agency' ? AGENCY_SUBSCRIPTION_COST : SUBSCRIPTION_COST;
+}
+
+function logAgencyAudit(agency, action, extra = {}) {
+  agencyAudit.unshift({
+    id: nextAuditId++,
+    at: Date.now(),
+    agencyId: agency.id,
+    agencyName: agency.name,
+    action,
+    ...extra,
+  });
+  if (agencyAudit.length > 2000) agencyAudit.length = 2000;
+}
+
+// Visible to the public only when approved + subscription active + not suspended.
+function isAgencyPublished(row) {
+  return Boolean(
+    row &&
+      row.kind === 'agency' &&
+      row.approvalStatus === 'approved' &&
+      row.status === 'active' &&
+      !row.blacklisted &&
+      isProviderSubscribed(row)
+  );
+}
+
+function serializeAgencyDetails(row) {
+  return {
+    description: row.about || '',
+    country: row.country || '',
+    state: row.county || '',
+    city: row.city || '',
+    address: row.location || '',
+    lat: row.lat,
+    lng: row.lng,
+    branches: Array.isArray(row.branches) ? row.branches : [],
+    phone: row.phone || '',
+    whatsapp: row.whatsapp || '',
+    thumbnail: row.thumbnail || '',
+    approvalStatus: row.approvalStatus || 'pending',
+    published: isAgencyPublished(row),
+  };
+}
+
+function serializeAgencyPublic(row) {
+  return { id: row.id, name: row.name, ...serializeAgencyDetails(row) };
+}
+
 function getProviderPhotos(providerId) {
   const out = [];
   for (const ph of providerPhotos.values()) {
@@ -606,6 +660,9 @@ function serializeProvider(row, includePrivatePhone = false, distanceOverride, v
     rating: row.rating,
     status: row.status,
     blacklisted: Boolean(row.blacklisted),
+    kind: row.kind || 'provider',
+    subCost: subscriptionCostFor(row),
+    ...(row.kind === 'agency' ? { agency: serializeAgencyDetails(row) } : {}),
   };
 }
 
@@ -714,7 +771,7 @@ function notifyNearbyProvidersOfPublicUser(publicUser, { forceAlert = false } = 
 
   let alertedCount = 0;
   for (const p of providers.values()) {
-    if (!p.userId || p.blacklisted || p.status !== 'active' || p.userId === publicUser.id) {
+    if (!p.userId || p.kind === 'agency' || p.blacklisted || p.status !== 'active' || p.userId === publicUser.id) {
       continue;
     }
     const distM = Math.round(haversineMeters(pubLat, pubLng, p.lat, p.lng));
@@ -1048,13 +1105,15 @@ io.on('connection', (socket) => {
       }
       const p = findProviderByUserId(socket.data.userId);
       if (p) {
-        p.lat = lat;
-        p.lng = lng;
-        p.locationOn = true;
         isBlacklisted = Boolean(p.blacklisted);
-        if (p.posted && isProviderSubscribed(p) && !p.blacklisted && !p.invisible) {
-          p.isLive = true;
-          movedProvider = p;
+        if (p.kind !== 'agency') {
+          p.lat = lat;
+          p.lng = lng;
+          p.locationOn = true;
+          if (p.posted && isProviderSubscribed(p) && !p.blacklisted && !p.invisible) {
+            p.isLive = true;
+            movedProvider = p;
+          }
         }
       }
     }
@@ -1064,6 +1123,9 @@ io.on('connection', (socket) => {
     } else {
       const sockUser = socket.data.userId ? users.get(socket.data.userId) : undefined;
       const sockProv = socket.data.userId ? findProviderByUserId(socket.data.userId) : undefined;
+      if (sockProv && sockProv.kind === 'agency') {
+        userLocations.delete(socket.id);
+      } else {
       userLocations.set(socket.id, {
         userId: socket.data.userId || null,
         providerId: sockProv?.id || null,
@@ -1078,6 +1140,7 @@ io.on('connection', (socket) => {
         proposedPrice: typeof sockUser?.proposedPrice === 'number' ? sockUser.proposedPrice : null,
         updatedAt: Date.now(),
       });
+      }
     }
 
     if (movedProvider) {
@@ -1140,7 +1203,8 @@ app.post('/api/auth/register', (req, res) => {
   const { username, password, role } = req.body || {};
   const cleanUser = typeof username === 'string' ? username.trim() : '';
   const cleanPass = typeof password === 'string' ? password : '';
-  const chosenRole = role === 'provider' ? 'provider' : 'public';
+  const isAgencySignup = role === 'agency';
+  const chosenRole = role === 'provider' || isAgencySignup ? 'provider' : 'public';
 
   if (!cleanUser || !cleanPass) {
     res.status(400).json({ error: 'Enter a username and password' });
@@ -1176,7 +1240,7 @@ app.post('/api/auth/register', (req, res) => {
     phone: '',
     wantedService: '',
     proposedPrice: null,
-    newcomerAlertSent: chosenRole === 'provider',
+    newcomerAlertSent: role === 'provider',
     lat: coords.lat,
     lng: coords.lng,
     createdAt: Date.now(),
@@ -1184,7 +1248,7 @@ app.post('/api/auth/register', (req, res) => {
   users.set(userId, newUserRow);
   usersByName.set(cleanUser.toLowerCase(), userId);
 
-  if (chosenRole === 'provider') {
+  if (role === 'provider') {
     broadcastAlertToPublicUsers({
       providerId: 0,
       providerUserId: userId,
@@ -1429,7 +1493,7 @@ app.post('/api/location', requireAuth, (req, res) => {
   }
 
   const myProvider = findProviderByUserId(session.userId);
-  if (myProvider) {
+  if (myProvider && myProvider.kind !== 'agency') {
     myProvider.locationOn = on;
     myProvider.invisible = inv;
     myProvider.isLive =
@@ -1445,7 +1509,7 @@ app.post('/api/location', requireAuth, (req, res) => {
   for (const s of io.sockets.sockets.values()) {
     if (s.data.userId === session.userId) {
       s.data.invisible = inv || Boolean(u?.role === 'public' && u?.discreet);
-      if (!on || s.data.invisible || myProvider?.blacklisted) {
+      if (!on || s.data.invisible || myProvider?.blacklisted || myProvider?.kind === 'agency') {
         userLocations.delete(s.id);
       } else {
         s.data.lastLat = cleanLat;
@@ -1702,7 +1766,7 @@ app.get('/api/bootstrap', (req, res) => {
   const userLng = userRow?.lng ?? NAIROBI_CENTER.lng;
 
   const activeProviders = Array.from(providers.values()).filter(
-    (p) => p.status === 'active' && !p.blacklisted
+    (p) => p.status === 'active' && !p.blacklisted && p.kind !== 'agency'
   );
   const allSerialized = activeProviders.map((row) => {
     const dMeters = userLocationOn
@@ -1846,6 +1910,7 @@ app.get('/api/bootstrap', (req, res) => {
 
   res.json({
     providers: visibleProviders,
+    agencies: Array.from(providers.values()).filter(isAgencyPublished).map(serializeAgencyPublic),
     alerts: alertRows,
     recentChats,
     user: {
@@ -2976,7 +3041,11 @@ app.post('/api/wallet/topup', requireAuth, (req, res) => {
     depositType: isPublicCoins ? 'public_coins' : 'provider',
     userId: session.userId,
     providerId: isPublicCoins ? null : myProvider.id,
-    n: isPublicCoins ? (userRow?.username || session.username) : myProvider.name,
+    n: isPublicCoins
+      ? (userRow?.username || session.username)
+      : myProvider.kind === 'agency'
+        ? `${myProvider.name} (Agency)`
+        : myProvider.name,
     c: cleanCode,
     t: 'Just now',
     amount: cleanAmount,
@@ -2984,6 +3053,9 @@ app.post('/api/wallet/topup', requireAuth, (req, res) => {
     createdAt: Date.now(),
   };
   deposits.unshift(dep);
+  if (!isPublicCoins && myProvider.kind === 'agency') {
+    logAgencyAudit(myProvider, 'deposit_submitted', { amount: cleanAmount, code: cleanCode, depositId: dep.id });
+  }
 
   addNotification(
     session.userId,
@@ -3004,16 +3076,22 @@ app.post('/api/wallet/subscribe', requireAuth, (req, res) => {
     res.status(400).json({ error: 'Complete your provider profile first' });
     return;
   }
+  const isAgency = myProvider.kind === 'agency';
+  const cost = subscriptionCostFor(myProvider);
+  if (isAgency && (myProvider.blacklisted || myProvider.approvalStatus === 'rejected')) {
+    res.status(403).json({ error: 'This agency is not allowed to subscribe. Contact admin.' });
+    return;
+  }
   const currentBalance = Number(myProvider.walletBalance || 0);
   if (currentBalance <= 0) {
     res.status(400).json({
-      error: `Your wallet balance is 0. Please top up or deposit at least KES ${SUBSCRIPTION_COST} in your wallet to proceed.`,
+      error: `Your wallet balance is 0. Please top up or deposit at least KES ${cost} in your wallet to proceed.`,
     });
     return;
   }
-  if (currentBalance < SUBSCRIPTION_COST) {
+  if (currentBalance < cost) {
     res.status(400).json({
-      error: `Insufficient wallet balance (${currentBalance} Coins). Please top up or deposit at least KES ${SUBSCRIPTION_COST} in your wallet to proceed.`,
+      error: `Insufficient wallet balance (${currentBalance} Coins). Please top up or deposit at least KES ${cost} in your wallet to proceed.`,
     });
     return;
   }
@@ -3023,9 +3101,11 @@ app.post('/api/wallet/subscribe', requireAuth, (req, res) => {
   const baseTime = wasSubscribed ? myProvider.subscriptionExpiresAt : now;
   const newExpiry = baseTime + THIRTY_DAYS_MS;
 
-  myProvider.walletBalance -= SUBSCRIPTION_COST;
+  myProvider.walletBalance -= cost;
   myProvider.subscriptionExpiresAt = newExpiry;
-  if (!wasSubscribed) {
+  if (isAgency) {
+    myProvider.posted = true; // agency adverts publish automatically once approved + subscribed
+  } else if (!wasSubscribed) {
     // New or expired subscription requires final POST step to publish on map & list
     myProvider.posted = false;
     myProvider.isLive = false;
@@ -3035,14 +3115,21 @@ app.post('/api/wallet/subscribe', requireAuth, (req, res) => {
     session.userId,
     myProvider.id,
     'Subscription active',
-    `KES ${SUBSCRIPTION_COST} was debited from your private wallet. Your monthly subscription is active for 30 days. Click POST to appear on the map & service provider list.`
+    isAgency
+      ? `KES ${cost} was debited from your private wallet. Your agency subscription is active for 30 days.${
+          myProvider.approvalStatus === 'approved' ? ' Your advert is live.' : ' Your advert goes live once admin approves your registration.'
+        }`
+      : `KES ${cost} was debited from your private wallet. Your monthly subscription is active for 30 days. Click POST to appear on the map & service provider list.`
   );
   recordBankingEntry({
     source: 'subscription',
-    amount: SUBSCRIPTION_COST,
-    label: `${myProvider.name} · Monthly subscription`,
-    code: 'SUB-250',
+    amount: cost,
+    label: `${myProvider.name} · ${isAgency ? 'Agency' : 'Monthly'} subscription`,
+    code: `SUB-${cost}`,
   });
+  if (isAgency) {
+    logAgencyAudit(myProvider, 'subscription_paid', { amount: cost, expiresAt: newExpiry });
+  }
   broadcast('provider:updated', serializeProvider(myProvider));
   res.json({
     ok: true,
@@ -3327,12 +3414,276 @@ app.post('/api/notifications/read', requireAuth, (req, res) => {
   res.json({ ok: true });
 });
 
+// =========================================================================
+// Agency user type (reuses provider wallet / deposits / subscription code)
+// =========================================================================
+function cleanTxt(v, max) {
+  return typeof v === 'string' ? v.trim().slice(0, max) : '';
+}
+
+function cleanTel(v) {
+  const t = String(v || '').replace(/[^\d+]/g, '');
+  return t.length >= 7 && t.length <= 16 ? t : '';
+}
+
+function validCoord(lat, lng) {
+  const la = Number(lat);
+  const ln = Number(lng);
+  if (lat === '' || lng === '' || lat == null || lng == null) return null;
+  if (!Number.isFinite(la) || !Number.isFinite(ln) || la < -90 || la > 90 || ln < -180 || ln > 180) return null;
+  return { lat: la, lng: ln };
+}
+
+// Returns { error } or { value }. When partial is true, missing fields are left out (for edits).
+function parseAgencyBody(body, partial) {
+  const b = body || {};
+  const out = {};
+
+  const name = cleanTxt(b.name, 80);
+  if (!partial || b.name !== undefined) {
+    if (name.length < 2) return { error: 'Enter the agency name' };
+    out.name = name;
+  }
+  if (!partial || b.description !== undefined) {
+    const d = cleanTxt(b.description, 500);
+    if (d.length < 5) return { error: 'Describe what the agency does' };
+    out.description = d;
+  }
+  for (const [key, label] of [['country', 'country'], ['state', 'state'], ['city', 'city'], ['address', 'exact physical location']]) {
+    if (!partial || b[key] !== undefined) {
+      const v = cleanTxt(b[key], key === 'address' ? 200 : 80);
+      if (!v) return { error: `Enter the ${label}` };
+      out[key] = v;
+    }
+  }
+  if (!partial || b.lat !== undefined || b.lng !== undefined) {
+    const c = validCoord(b.lat, b.lng);
+    if (!c) return { error: 'Enter valid main branch latitude and longitude' };
+    out.lat = c.lat;
+    out.lng = c.lng;
+  }
+  if (!partial || b.phone !== undefined) {
+    const t = cleanTel(b.phone);
+    if (!t) return { error: 'Enter a valid telephone number' };
+    out.phone = t;
+  }
+  if (!partial || b.whatsapp !== undefined) {
+    const w = cleanTel(b.whatsapp);
+    if (!w) return { error: 'Enter a valid WhatsApp number' };
+    out.whatsapp = w;
+  }
+  if (!partial || b.branches !== undefined) {
+    const raw = Array.isArray(b.branches) ? b.branches : [];
+    if (raw.length > 10) return { error: 'Maximum 10 additional branches' };
+    const list = [];
+    for (const item of raw) {
+      const c = validCoord(item?.lat, item?.lng);
+      if (!c) return { error: 'Every additional branch needs a valid latitude and longitude' };
+      list.push({ label: cleanTxt(item?.label, 60) || `Branch ${list.length + 1}`, lat: c.lat, lng: c.lng });
+    }
+    out.branches = list;
+  }
+  if (b.thumbnail !== undefined && b.thumbnail !== '') {
+    const t = String(b.thumbnail);
+    // The browser already resized/compressed it to a small JPEG; the server enforces a hard size cap.
+    if (!/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(t) || t.length > 90000) {
+      return { error: 'Advert image must be a small JPEG, PNG or WebP thumbnail' };
+    }
+    out.thumbnail = t;
+  } else if (!partial) {
+    return { error: 'Upload the agency advert thumbnail' };
+  }
+  return { value: out };
+}
+
+app.post('/api/agencies/register', requireAuth, (req, res) => {
+  const session = req.session;
+  const userRow = users.get(session.userId);
+  if (!userRow) {
+    res.status(401).json({ error: 'Authentication required' });
+    return;
+  }
+  if (findProviderByUserId(session.userId)) {
+    res.status(400).json({ error: 'This account already has a service provider profile or agency. Use another account.' });
+    return;
+  }
+  const parsed = parseAgencyBody(req.body, false);
+  if (parsed.error) {
+    res.status(400).json({ error: parsed.error });
+    return;
+  }
+  const v = parsed.value;
+  const row = {
+    id: nextProviderId++,
+    userId: session.userId,
+    kind: 'agency',
+    name: v.name,
+    initials: makeInitials(v.name),
+    trade: 'Agency',
+    age: null,
+    tribeOrRace: '',
+    distanceM: 0,
+    angle: 0,
+    lat: v.lat,
+    lng: v.lng,
+    bio: v.description,
+    about: v.description,
+    gender: 'Prefer not to say',
+    sexualOrientation: 'Prefer not to say',
+    country: v.country,
+    county: v.state,
+    city: v.city,
+    citiesEstates: [v.city],
+    vipBadge: false,
+    bdsmBadge: false,
+    liveShowEnabled: false,
+    liveShowUrl: '',
+    followersCount: 0,
+    likesCount: 0,
+    phone: v.phone,
+    whatsapp: v.whatsapp,
+    sv: [],
+    location: v.address,
+    thumbnail: v.thumbnail,
+    branches: v.branches,
+    serviceMode: 'Incall',
+    incallPrice: null,
+    outcallPrice: null,
+    contactPref: 'Clients call me',
+    posted: false,
+    isLive: false,
+    locationOn: false,
+    invisible: true,
+    walletBalance: 0,
+    subscriptionExpiresAt: null,
+    earnings: 0,
+    jobsCount: 0,
+    rating: 5.0,
+    status: 'active',
+    blacklisted: false,
+    approvalStatus: 'pending',
+    createdAt: Date.now(),
+  };
+  providers.set(row.id, row);
+  userRow.role = 'provider';
+  logAgencyAudit(row, 'agency_registered');
+  addNotification(
+    session.userId,
+    row.id,
+    'Agency registered',
+    `Deposit KES ${AGENCY_SUBSCRIPTION_COST} via M-Pesa in your Wallet and subscribe. Your advert goes live once admin approves your registration and your subscription is active.`
+  );
+  broadcast('deposit:created', { agencyRegistered: row.id }, { adminOnly: true });
+
+  const token = signToken({
+    userId: session.userId,
+    username: session.username,
+    role: 'provider',
+    isGuest: session.isGuest,
+    adminUnlocked: session.adminUnlocked,
+  });
+  res.status(201).json({
+    token,
+    user: {
+      id: userRow.id,
+      name: userRow.username,
+      role: 'provider',
+      isGuest: Boolean(userRow.isGuest),
+      adminUnlocked: Boolean(session.adminUnlocked),
+      coinBalance: Number(userRow.coinBalance || 0),
+      locationOn: Boolean(userRow.locationOn),
+      invisible: Boolean(userRow.invisible),
+      discreet: Boolean(userRow.discreet),
+      appearOnMap: !Boolean(userRow.discreet || userRow.invisible),
+      revealPhone: Boolean(userRow.revealPhone),
+      phone: String(userRow.phone || ''),
+      wantedService: String(userRow.wantedService || ''),
+      proposedPrice: typeof userRow.proposedPrice === 'number' ? userRow.proposedPrice : null,
+      lat: userRow.lat ?? NAIROBI_CENTER.lat,
+      lng: userRow.lng ?? NAIROBI_CENTER.lng,
+    },
+    profile: serializeProvider(row, true),
+  });
+});
+
+app.post('/api/agencies/update', requireAuth, (req, res) => {
+  const row = findProviderByUserId(req.session.userId);
+  if (!row || row.kind !== 'agency') {
+    res.status(404).json({ error: 'No agency found for this account' });
+    return;
+  }
+  const parsed = parseAgencyBody(req.body, true);
+  if (parsed.error) {
+    res.status(400).json({ error: parsed.error });
+    return;
+  }
+  const v = parsed.value;
+  if (v.name !== undefined) {
+    row.name = v.name;
+    row.initials = makeInitials(v.name);
+  }
+  if (v.description !== undefined) row.about = row.bio = v.description;
+  if (v.country !== undefined) row.country = v.country;
+  if (v.state !== undefined) row.county = v.state;
+  if (v.city !== undefined) {
+    row.city = v.city;
+    row.citiesEstates = [v.city];
+  }
+  if (v.address !== undefined) row.location = v.address;
+  if (v.lat !== undefined) {
+    row.lat = v.lat;
+    row.lng = v.lng;
+  }
+  if (v.phone !== undefined) row.phone = v.phone;
+  if (v.whatsapp !== undefined) row.whatsapp = v.whatsapp;
+  if (v.branches !== undefined) row.branches = v.branches;
+  if (v.thumbnail !== undefined) row.thumbnail = v.thumbnail;
+  logAgencyAudit(row, 'agency_updated');
+  broadcast('provider:updated', serializeProvider(row));
+  res.json({ ok: true, profile: serializeProvider(row, true) });
+});
+
+// Owner's own payment / subscription / deposit history (deposits themselves come from /api/bootstrap -> myDeposits)
+app.get('/api/agencies/history', requireAuth, (req, res) => {
+  const row = findProviderByUserId(req.session.userId);
+  if (!row || row.kind !== 'agency') {
+    res.status(404).json({ error: 'No agency found for this account' });
+    return;
+  }
+  res.json({ history: agencyAudit.filter((e) => e.agencyId === row.id).slice(0, 100) });
+});
+
+app.post('/api/admin/agencies/:id/review', requireAdmin, (req, res) => {
+  const id = Number(req.params.id);
+  const row = providers.get(id);
+  if (!Number.isInteger(id) || !row || row.kind !== 'agency') {
+    res.status(404).json({ error: 'Agency not found' });
+    return;
+  }
+  const approve = Boolean(req.body?.approve);
+  row.approvalStatus = approve ? 'approved' : 'rejected';
+  logAgencyAudit(row, approve ? 'registration_approved' : 'registration_rejected');
+  addNotification(
+    row.userId,
+    row.id,
+    approve ? 'Agency approved' : 'Agency registration rejected',
+    approve
+      ? isProviderSubscribed(row)
+        ? 'Your agency registration was approved and your advert is now live.'
+        : `Your agency registration was approved. Subscribe (KES ${AGENCY_SUBSCRIPTION_COST}/month) from your wallet to publish your advert.`
+      : 'Your agency registration was rejected by admin. Your advert will not be published.'
+  );
+  broadcast('provider:updated', serializeProvider(row));
+  res.json({ ok: true, approvalStatus: row.approvalStatus });
+});
+
 app.get('/api/admin/dashboard', requireAdmin, (_req, res) => {
   const pendingDeposits = deposits.filter((d) => d.status === 'pending');
   const pendingProviderDeposits = pendingDeposits.filter((d) => d.depositType !== 'public_coins');
   const pendingPublicDeposits = pendingDeposits.filter((d) => d.depositType === 'public_coins');
   const pendingWithdrawals = withdrawals.filter((w) => w.status === 'pending');
-  const allProviders = Array.from(providers.values()).sort((a, b) => b.id - a.id);
+  const allProviders = Array.from(providers.values()).filter((p) => p.kind !== 'agency').sort((a, b) => b.id - a.id);
+  const allAgencies = Array.from(providers.values()).filter((p) => p.kind === 'agency').sort((a, b) => b.id - a.id);
   const publicUsers = Array.from(users.values())
     .filter((u) => u.role === 'public')
     .sort((a, b) => b.createdAt - a.createdAt)
@@ -3387,6 +3738,21 @@ app.get('/api/admin/dashboard', requireAdmin, (_req, res) => {
       blacklisted: blacklistedCount,
     },
     banking: computeBankingSummary(),
+    agencies: allAgencies.map((a) => ({
+      id: a.id,
+      userId: a.userId,
+      ...serializeAgencyDetails(a),
+      name: a.name,
+      balance: a.walletBalance,
+      subscribed: isProviderSubscribed(a),
+      subscriptionExpiresAt: a.subscriptionExpiresAt,
+      blacklisted: Boolean(a.blacklisted),
+      pendingDeposits: pendingProviderDeposits.filter((d) => d.providerId === a.id).length,
+    })),
+    agencyAudit: agencyAudit.slice(0, 200),
+    agencyRevenue: agencyAudit
+      .filter((e) => e.action === 'subscription_paid')
+      .reduce((sum, e) => sum + Number(e.amount || 0), 0),
   });
 });
 
@@ -3409,6 +3775,17 @@ app.post('/api/admin/deposits/:id/resolve', requireAdmin, (req, res) => {
   }
 
   deposit.status = approve ? 'approved' : 'rejected';
+  {
+    const ag = deposit.providerId ? providers.get(deposit.providerId) : null;
+    if (ag && ag.kind === 'agency' && deposit.depositType !== 'public_coins') {
+      logAgencyAudit(ag, approve ? 'deposit_approved' : 'deposit_rejected', {
+        amount: deposit.amount,
+        code: deposit.c,
+        depositId: deposit.id,
+      });
+      if (approve) logAgencyAudit(ag, 'wallet_credited', { amount: deposit.amount, code: deposit.c, depositId: deposit.id });
+    }
+  }
   if (approve) {
     if (deposit.depositType === 'public_coins') {
       if (deposit.userId) {
@@ -3494,6 +3871,7 @@ app.post('/api/admin/providers/:id/blacklist', requireAdmin, (req, res) => {
   const nextBlacklisted = Boolean(req.body?.blacklisted);
   provider.blacklisted = nextBlacklisted;
   provider.status = nextBlacklisted ? 'blacklisted' : 'active';
+  if (provider.kind === 'agency') logAgencyAudit(provider, nextBlacklisted ? 'agency_suspended' : 'agency_reactivated');
   if (nextBlacklisted) {
     provider.isLive = false;
   } else {
@@ -3547,13 +3925,16 @@ app.post('/api/admin/providers/:id/expire', requireAdmin, (req, res) => {
   provider.subscriptionExpiresAt = Date.now() - 1000;
   provider.posted = false;
   provider.isLive = false;
+  if (provider.kind === 'agency') {
+    logAgencyAudit(provider, 'subscription_expired');
+  }
 
   if (provider.userId) {
     addNotification(
       provider.userId,
       providerId,
       'Subscription expired',
-      'Your monthly subscription has expired. Only Wallet and Notifications are available until you renew (KES 250).'
+      `Your monthly subscription has expired. Only Wallet and Notifications are available until you renew (KES ${subscriptionCostFor(provider)}).`
     );
   }
 

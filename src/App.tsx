@@ -7,6 +7,17 @@ import {
   NAIROBI_CENTER,
   type NearbySocketUser,
 } from './components/LyftMap';
+import {
+  AgencyAdminPanel,
+  AgencyCardModal,
+  AgencyForm,
+  AgencyList,
+  AgencyOwnerPanel,
+  type AgencyAdminItem,
+  type AgencyAuditItem,
+  type AgencyDetails,
+  type AgencyPublic,
+} from './AgencyUI';
 
 type Role = 'public' | 'provider' | 'admin';
 type PublicStage = 'home' | 'profile' | 'order' | 'search' | 'arrive' | 'serve' | 'done';
@@ -20,6 +31,9 @@ interface PhotoItem {
 }
 
 interface Provider {
+  kind?: string;
+  subCost?: number;
+  agency?: AgencyDetails;
   id: number;
   userId: string | null;
   n: string;
@@ -385,6 +399,13 @@ export default function App() {
   const [myWithdrawals, setMyWithdrawals] = useState<WithdrawalItem[]>([]);
   const [myCoinTransfers, setMyCoinTransfers] = useState<CoinTransferItem[]>([]);
   const [myProviderProfile, setMyProviderProfile] = useState<Provider | null>(null);
+  const [agencies, setAgencies] = useState<AgencyPublic[]>([]);
+  const [agencyFormMode, setAgencyFormMode] = useState<null | 'register' | 'edit'>(null);
+  const [agencyViewId, setAgencyViewId] = useState<number | null>(null);
+  const [agencyListOpen, setAgencyListOpen] = useState(false);
+  const [adminAgencies, setAdminAgencies] = useState<AgencyAdminItem[]>([]);
+  const [adminAgencyAudit, setAdminAgencyAudit] = useState<AgencyAuditItem[]>([]);
+  const [adminAgencyRevenue, setAdminAgencyRevenue] = useState(0);
   const [providerDash, setProviderDash] = useState<{
     earnings: number;
     jobs: number;
@@ -473,7 +494,7 @@ export default function App() {
   const [geoError, setGeoError] = useState<string | null>(null);
 
   // Auth form state
-  const [suRole, setSuRole] = useState<'public' | 'provider'>('public');
+  const [suRole, setSuRole] = useState<'public' | 'provider' | 'agency'>('public');
   const [suLogin, setSuLogin] = useState(false);
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -634,6 +655,7 @@ export default function App() {
           activity?: ActivityItem[];
           incomingOffers?: OfferItem[];
           recentChats?: RecentChatItem[];
+          agencies?: AgencyPublic[];
           nearbyCustomers?: MapCustomer[];
           notifications?: ProviderNotification[];
           myDeposits?: MyDepositItem[];
@@ -644,6 +666,7 @@ export default function App() {
         }>('/api/bootstrap', {}, overrideToken);
 
         setProviders(data.providers);
+        setAgencies(data.agencies || []);
         setAlerts(data.alerts);
         if (data.user) {
           setUser(data.user);
@@ -700,7 +723,13 @@ export default function App() {
           providers: AdminProviderItem[];
           stats: AdminStats;
           banking?: BankingSummary;
+          agencies?: AgencyAdminItem[];
+          agencyAudit?: AgencyAuditItem[];
+          agencyRevenue?: number;
         }>('/api/admin/dashboard', {}, overrideToken);
+        setAdminAgencies(data.agencies || []);
+        setAdminAgencyAudit(data.agencyAudit || []);
+        setAdminAgencyRevenue(data.agencyRevenue || 0);
         const provDeps =
           data.pendingProviderDeposits ||
           (data.pendingDeposits || []).filter((d) => d.depositType !== 'public_coins');
@@ -949,6 +978,8 @@ export default function App() {
   // When a service provider's subscription is expired, force tab to Wallet or Notifications
   const providerExpired =
     activeRole === 'provider' && Boolean(myProviderProfile) && !providerDash.subscribed;
+  const subCost = myProviderProfile?.subCost ?? 250;
+  const isAgencyOwner = activeRole === 'provider' && myProviderProfile?.kind === 'agency';
 
   useEffect(() => {
     if (providerExpired && tab !== 'wal' && tab !== 'notif') {
@@ -1168,6 +1199,9 @@ export default function App() {
       setPinModalCustomer(null);
       setPassword('');
       await refreshBootstrap(data.token);
+      if (!suLogin && suRole === 'agency') {
+        setAgencyFormMode('register');
+      }
     } catch (err) {
       toast(err instanceof Error ? err.message : 'Authentication failed');
     }
@@ -1943,15 +1977,19 @@ export default function App() {
       setTab('wal');
       return;
     }
-    if (currentBalance < 250) {
-      toast(`Insufficient wallet balance (${currentBalance} Coins). Deposit at least KES 250 in your wallet to proceed.`);
+    if (currentBalance < subCost) {
+      toast(`Insufficient wallet balance (${currentBalance} Coins). Deposit at least KES ${subCost} in your wallet to proceed.`);
       setTab('wal');
       return;
     }
     try {
       await apiFetch('/api/wallet/subscribe', { method: 'POST' });
       await refreshBootstrap();
-      toast('Subscription active! Now click POST to appear on the map & service provider list.');
+      toast(
+        myProviderProfile?.kind === 'agency'
+          ? 'Subscription active! Your agency advert is published once admin approves it.'
+          : 'Subscription active! Now click POST to appear on the map & service provider list.'
+      );
     } catch (err) {
       toast(err instanceof Error ? err.message : 'Could not activate subscription');
     }
@@ -2190,6 +2228,21 @@ export default function App() {
         : [['home', 'Admin']];
 
   const alertCount = publicAlerts.length + incomingOffers.length + recentChats.length;
+  const agencyOwnerPanel =
+    isAgencyOwner && myProviderProfile?.agency ? (
+      <AgencyOwnerPanel
+        agency={myProviderProfile.agency}
+        name={myProviderProfile.n}
+        balance={providerDash.balance ?? 0}
+        subscribed={providerDash.subscribed}
+        daysLeft={providerDash.daysLeft ?? 0}
+        subCost={subCost}
+        apiFetch={apiFetch}
+        historyKey={`${providerDash.balance}-${providerDash.subscribed}-${myDeposits.map((d) => d.status).join('')}`}
+        onEdit={() => setAgencyFormMode('edit')}
+        onWallet={providerExpired ? undefined : () => setTab('wal')}
+      />
+    ) : null;
   const providerFirstName = ((myProviderProfile && myProviderProfile.n) || (user && user.name) || 'Friend')
     .split(' ')[0]
     .toUpperCase();
@@ -2209,6 +2262,11 @@ export default function App() {
           invisible={Boolean(user?.invisible)}
           providerSubscribed={providerDash.subscribed}
           providers={providers}
+          agencies={agencies}
+          onPickAgency={(id) => {
+            setAgencyListOpen(false);
+            setAgencyViewId(id);
+          }}
           nearbyUsers={nearbyUsers}
           nearbyCustomers={nearbyCustomers}
           selectedCustomerId={selectedCustomer?.id ?? null}
@@ -2365,34 +2423,11 @@ export default function App() {
         <div className="top">
           <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
             <div className="pill tiktok-logo-pill" aria-label="PopApp">
-              <svg
-                className="tiktok-logo-icon"
-                width="23"
-                height="23"
-                viewBox="0 0 24 24"
-                fill="none"
-                aria-hidden="true"
-              >
-                <g transform="translate(-1.2 -1.1)">
-                  <path
-                    d="M16.6 5.82s.51.5 0 0A4.278 4.278 0 0 1 15.54 3h-3.09v12.4a2.592 2.592 0 0 1-2.59 2.5c-1.42 0-2.6-1.16-2.6-2.6 0-1.72 1.66-3.01 3.37-2.48V9.66c-3.45-.46-6.47 2.22-6.47 5.64 0 3.33 2.76 5.7 5.69 5.7 3.14 0 5.69-2.55 5.69-5.7V9.01a7.35 7.35 0 0 0 4.3 1.38V7.3s-1.88.09-3.24-1.48z"
-                    fill="#25F4EE"
-                  />
-                </g>
-                <g transform="translate(1.2 1.1)">
-                  <path
-                    d="M16.6 5.82s.51.5 0 0A4.278 4.278 0 0 1 15.54 3h-3.09v12.4a2.592 2.592 0 0 1-2.59 2.5c-1.42 0-2.6-1.16-2.6-2.6 0-1.72 1.66-3.01 3.37-2.48V9.66c-3.45-.46-6.47 2.22-6.47 5.64 0 3.33 2.76 5.7 5.69 5.7 3.14 0 5.69-2.55 5.69-5.7V9.01a7.35 7.35 0 0 0 4.3 1.38V7.3s-1.88.09-3.24-1.48z"
-                    fill="#FE2C55"
-                  />
-                </g>
-                <path
-                  d="M16.6 5.82s.51.5 0 0A4.278 4.278 0 0 1 15.54 3h-3.09v12.4a2.592 2.592 0 0 1-2.59 2.5c-1.42 0-2.6-1.16-2.6-2.6 0-1.72 1.66-3.01 3.37-2.48V9.66c-3.45-.46-6.47 2.22-6.47 5.64 0 3.33 2.76 5.7 5.69 5.7 3.14 0 5.69-2.55 5.69-5.7V9.01a7.35 7.35 0 0 0 4.3 1.38V7.3s-1.88.09-3.24-1.48z"
-                  fill="#FFFFFF"
-                />
-              </svg>
-              <span className="tiktok-wordmark">
-                Pop<b>App</b>
-              </span>
+              <img
+                className="tiktok-logo-img"
+                src="/assets/aistudio/Screenshot_2026-12-06_110845_80041141.png"
+                alt="PopApp"
+              />
             </div>
             {user && (
               <button
@@ -2515,6 +2550,14 @@ export default function App() {
               >
                 I offer a service
               </button>
+              {!suLogin && (
+                <button
+                  className={suRole === 'agency' ? 'on' : ''}
+                  onClick={() => setSuRole('agency')}
+                >
+                  Agency
+                </button>
+              )}
             </div>
             <input
               id="un"
@@ -3105,6 +3148,9 @@ export default function App() {
                 <div className="mut">Service providers within 100 m</div>
               </div>
               <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                <button className="chip" onClick={() => setAgencyListOpen(true)} title="Agency directory">
+                  🏢 Agency ({agencies.length})
+                </button>
                 <button
                   className={`chip${publicSettingsOpen ? ' on' : ''}`}
                   onClick={() => setPublicSettingsOpen((v) => !v)}
@@ -3272,6 +3318,95 @@ export default function App() {
                   )}
                 </div>
               </>
+            )}
+
+            {agencies.length > 0 && (
+              <div style={{ marginTop: '16px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <h2 style={{ margin: 0 }}>Agency</h2>
+                  <button type="button" className="chip" onClick={() => setAgencyListOpen(true)}>
+                    View all ({agencies.length})
+                  </button>
+                </div>
+                {agencies.map((a) => (
+                  <div key={a.id} className="card" style={{ marginTop: '8px' }}>
+                    <button
+                      type="button"
+                      style={{
+                        display: 'flex',
+                        gap: '10px',
+                        width: '100%',
+                        textAlign: 'left',
+                        background: 'transparent',
+                        border: 0,
+                        color: 'inherit',
+                        padding: 0,
+                        cursor: 'pointer',
+                      }}
+                      onClick={() => setAgencyViewId(a.id)}
+                    >
+                      {a.thumbnail && (
+                        <img
+                          src={a.thumbnail}
+                          alt={a.name}
+                          loading="lazy"
+                          style={{
+                            width: '56px',
+                            height: '56px',
+                            objectFit: 'cover',
+                            borderRadius: '10px',
+                            flexShrink: 0,
+                          }}
+                        />
+                      )}
+                      <span style={{ minWidth: 0 }}>
+                        <b>{a.name}</b>
+                        <span className="mut" style={{ display: 'block' }}>
+                          {a.address ? `${a.address}, ` : ''}
+                          {a.city}, {a.country}
+                        </span>
+                        <span style={{ display: 'block', fontSize: '13px', marginTop: '2px' }}>
+                          {a.description.slice(0, 90)}
+                          {a.description.length > 90 ? '…' : ''}
+                        </span>
+                        <span className="mut" style={{ display: 'block', marginTop: '2px' }}>
+                          📞 {a.phone}
+                        </span>
+                      </span>
+                    </button>
+                    <div className="grid" style={{ marginTop: '8px' }}>
+                      <a
+                        className="btn sm"
+                        href={`tel:${a.phone.replace(/[^\d+]/g, '')}`}
+                        style={{
+                          textAlign: 'center',
+                          textDecoration: 'none',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                        }}
+                      >
+                        📞 Call
+                      </a>
+                      <a
+                        className="btn ghost sm"
+                        href={`https://wa.me/${a.whatsapp.replace(/\D/g, '')}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        style={{
+                          textAlign: 'center',
+                          textDecoration: 'none',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                        }}
+                      >
+                        💬 WhatsApp
+                      </a>
+                    </div>
+                  </div>
+                ))}
+              </div>
             )}
           </>
         )}
@@ -3945,12 +4080,22 @@ export default function App() {
             <button className="btn" onClick={handleSaveProfile}>
               Save profile &amp; go to Wallet
             </button>
+            <button
+              className="btn ghost"
+              style={{ marginTop: '8px' }}
+              onClick={() => setAgencyFormMode('register')}
+            >
+              🏢 Register Agency instead
+            </button>
           </>
         )}
+
+        {user && tab === 'home' && agencyOwnerPanel}
 
         {user &&
           activeRole === 'provider' &&
           myProviderProfile &&
+          myProviderProfile.kind !== 'agency' &&
           tab === 'home' &&
           !providerExpired &&
           overlay === 'cust_chat' &&
@@ -4001,6 +4146,7 @@ export default function App() {
         {user &&
           activeRole === 'provider' &&
           myProviderProfile &&
+          myProviderProfile.kind !== 'agency' &&
           tab === 'home' &&
           !providerExpired &&
           overlay === 'cust_offer' &&
@@ -4038,6 +4184,7 @@ export default function App() {
         {user &&
           activeRole === 'provider' &&
           myProviderProfile &&
+          myProviderProfile.kind !== 'agency' &&
           tab === 'home' &&
           !providerExpired &&
           !overlay && (
@@ -4377,6 +4524,7 @@ export default function App() {
 
         {user && activeRole === 'provider' && myProviderProfile && tab === 'wal' && (
           <>
+            {providerExpired && agencyOwnerPanel}
             <h1>My wallet</h1>
             {providerDash.blacklisted && (
               <div className="card" style={{ marginBottom: '10px', border: '1px solid var(--warn)' }}>
@@ -4390,7 +4538,7 @@ export default function App() {
               <div className="card" style={{ marginBottom: '10px', border: '1px solid var(--warn)' }}>
                 <b style={{ color: 'var(--warn)' }}>Subscription required / expired</b>
                 <div className="mut" style={{ marginTop: '4px' }}>
-                  Only Wallet and Alerts are accessible until you subscribe (KES 250/mo). Public
+                  Only Wallet and Alerts are accessible until you subscribe (KES {subCost}/mo). Public
                   customers cannot see your contact or chat with you.
                 </div>
               </div>
@@ -4414,22 +4562,22 @@ export default function App() {
               style={{ display: 'flex', justifyContent: 'space-between', marginTop: '10px' }}
             >
               <span>Monthly subscription</span>
-              <b>KES 250 (250 Coins)</b>
+              <b>KES {subCost} ({subCost} Coins)</b>
             </div>
             <p className="mut" style={{ marginTop: '10px' }}>
               Deposit via manual M-Pesa or receive coin gifts from clients. Coins credit your
               wallet automatically (1 Coin = KES 1) and can pay subscriptions or be withdrawn into cash.
             </p>
-            {(providerDash.balance ?? 0) < 250 && (
+            {(providerDash.balance ?? 0) < subCost && (
               <div className="card" style={{ marginTop: '10px', border: '1px solid var(--warn)' }}>
                 <b style={{ color: 'var(--warn)' }}>
                   {(providerDash.balance ?? 0) <= 0
                     ? 'Wallet is 0 Coins — Deposit required'
-                    : `Need 250 Coins (have ${providerDash.balance})`}
+                    : `Need ${subCost} Coins (have ${providerDash.balance})`}
                 </b>
                 <div className="mut" style={{ marginTop: '4px' }}>
                   You cannot subscribe when your wallet has insufficient funds. Please deposit at
-                  least KES 250 in your wallet to proceed.
+                  least KES {subCost} in your wallet to proceed.
                 </div>
               </div>
             )}
@@ -4437,7 +4585,7 @@ export default function App() {
               <button
                 className="btn ghost sm"
                 onClick={() => {
-                  setDepositAmount('250');
+                  setDepositAmount(String(subCost));
                   setDepositModalOpen(true);
                 }}
               >
@@ -4445,10 +4593,10 @@ export default function App() {
               </button>
               <button
                 className="btn sm"
-                style={{ opacity: providerDash.balance >= 250 ? 1 : 0.5 }}
+                style={{ opacity: providerDash.balance >= subCost ? 1 : 0.5 }}
                 onClick={handleSubscribe}
               >
-                {providerDash.subscribed ? 'Renew (250)' : 'Subscribe (250)'}
+                {providerDash.subscribed ? `Renew (${subCost})` : `Subscribe (${subCost})`}
               </button>
             </div>
             <button
@@ -4463,7 +4611,7 @@ export default function App() {
               Withdraw coins to cash (M-Pesa)
             </button>
 
-            {providerDash.subscribed && (
+            {providerDash.subscribed && !isAgencyOwner && (
               <div
                 className="card"
                 style={{
@@ -5056,6 +5204,17 @@ export default function App() {
                 )}
               </>
             )}
+            <AgencyAdminPanel
+              agencies={adminAgencies}
+              audit={adminAgencyAudit}
+              revenue={adminAgencyRevenue}
+              apiFetch={apiFetch}
+              toast={toast}
+              onChanged={() => {
+                fetchAdminDashboard();
+                refreshBootstrap();
+              }}
+            />
           </>
         )}
       </div>
@@ -5144,6 +5303,49 @@ export default function App() {
             </div>
           </div>
         </div>
+      )}
+
+      {agencyListOpen && (
+        <AgencyList
+          agencies={agencies}
+          onClose={() => setAgencyListOpen(false)}
+          onOpen={(id) => {
+            setAgencyListOpen(false);
+            setAgencyViewId(id);
+          }}
+        />
+      )}
+      {agencyViewId !== null && agencies.find((a) => a.id === agencyViewId) && (
+        <AgencyCardModal
+          agency={agencies.find((a) => a.id === agencyViewId)!}
+          onClose={() => setAgencyViewId(null)}
+        />
+      )}
+      {agencyFormMode && (
+        <AgencyForm
+          mode={agencyFormMode}
+          initial={
+            agencyFormMode === 'edit' && myProviderProfile?.agency
+              ? { id: myProviderProfile.id, name: myProviderProfile.n, ...myProviderProfile.agency }
+              : null
+          }
+          apiFetch={apiFetch}
+          toast={toast}
+          onClose={() => setAgencyFormMode(null)}
+          onSaved={async (res) => {
+            const r = res as { token?: string; user?: UserSession };
+            setAgencyFormMode(null);
+            if (r.token && r.user) {
+              tokenRef.current = r.token;
+              setToken(r.token);
+              setUser(r.user);
+              setTab('home');
+              await refreshBootstrap(r.token);
+            } else {
+              await refreshBootstrap();
+            }
+          }}
+        />
       )}
 
       {/* Red Service Provider Map Pin Summary Card Modal */}
