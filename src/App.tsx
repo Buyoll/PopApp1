@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { io, type Socket } from 'socket.io-client';
 import {
+  type GlobalPin,
   type LiveMarker,
   LyftMap,
   type MapCustomer,
   NAIROBI_CENTER,
   type NearbySocketUser,
 } from './components/LyftMap';
+import { LiveChat, type ChatItem } from './LiveChat';
 import {
   AgencyAdminPanel,
   AgencyCardModal,
@@ -401,6 +403,17 @@ export default function App() {
   const [myWithdrawals, setMyWithdrawals] = useState<WithdrawalItem[]>([]);
   const [myCoinTransfers, setMyCoinTransfers] = useState<CoinTransferItem[]>([]);
   const [myProviderProfile, setMyProviderProfile] = useState<Provider | null>(null);
+  const [liveChatItems, setLiveChatItems] = useState<ChatItem[]>([]);
+  const [globalPins, setGlobalPins] = useState<GlobalPin[]>([]);
+  const [mapTick, setMapTick] = useState(0);
+  const mapBoxRef = useRef<{ w: number; s: number; e: number; n: number } | null>(null);
+  const pinsTimerRef = useRef<number | null>(null);
+  const [mapStatus, setMapStatus] = useState<{
+    eligible: boolean;
+    active?: boolean;
+    expiresAt?: number;
+    renewCost?: number;
+  } | null>(null);
   const [agencies, setAgencies] = useState<AgencyPublic[]>([]);
   const [agencyFormMode, setAgencyFormMode] = useState<null | 'register' | 'edit'>(null);
   const [agencyViewId, setAgencyViewId] = useState<number | null>(null);
@@ -783,6 +796,17 @@ export default function App() {
 
     socket.on('event', (msg: { type: string; data: unknown }) => {
       try {
+        if (msg.type === 'livechat:item') {
+          const item = msg.data as ChatItem;
+          setLiveChatItems((prev) =>
+            prev.some((x) => x.id === item.id) ? prev : [...prev, item].slice(-40)
+          );
+          return;
+        }
+        if (msg.type === 'map:changed') {
+          setMapTick((t) => t + 1);
+          return;
+        }
         if (msg.type === 'provider:moved') {
           const moved = msg.data as {
             providerId: number;
@@ -2341,6 +2365,95 @@ export default function App() {
         : [['home', 'Admin']];
 
   const alertCount = publicAlerts.length + incomingOffers.length + recentChats.length;
+
+  useEffect(() => {
+    if (!user?.id) {
+      setLiveChatItems([]);
+      return;
+    }
+    let live = true;
+    apiFetch<{ items: ChatItem[] }>('/api/livechat')
+      .then((r) => {
+        if (live) setLiveChatItems(r.items || []);
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [user?.id, apiFetch]);
+
+  const sendLiveChat = useCallback(
+    async (text: string, isQuestion: boolean) => {
+      try {
+        await apiFetch('/api/livechat/comment', {
+          method: 'POST',
+          body: JSON.stringify({ text, question: isQuestion }),
+        });
+      } catch (err) {
+        toast(err instanceof Error ? err.message : 'Could not send');
+        throw err;
+      }
+    },
+    [apiFetch, toast]
+  );
+
+  const fetchGlobalPins = useCallback(async () => {
+    const b = mapBoxRef.current;
+    if (!user?.id || !b) return;
+    try {
+      const r = await apiFetch<{ participants: GlobalPin[] }>(
+        `/api/map/participants?w=${b.w}&s=${b.s}&e=${b.e}&n=${b.n}&limit=300`
+      );
+      setGlobalPins(r.participants || []);
+    } catch {
+      /* keep the previous pins on a transient error */
+    }
+  }, [user?.id, apiFetch]);
+
+  const handleViewportChange = useCallback(
+    (box: { w: number; s: number; e: number; n: number }) => {
+      mapBoxRef.current = box;
+      if (pinsTimerRef.current) window.clearTimeout(pinsTimerRef.current);
+      pinsTimerRef.current = window.setTimeout(() => void fetchGlobalPins(), 350);
+    },
+    [fetchGlobalPins]
+  );
+
+  useEffect(() => {
+    if (!user?.id) {
+      setGlobalPins([]);
+      return;
+    }
+    void fetchGlobalPins();
+    const t = window.setInterval(() => void fetchGlobalPins(), 60000);
+    return () => window.clearInterval(t);
+  }, [user?.id, mapTick, fetchGlobalPins]);
+
+  const refreshMapStatus = useCallback(async () => {
+    if (!user?.id) return;
+    try {
+      setMapStatus(await apiFetch('/api/public/map/status'));
+    } catch {
+      /* ignore */
+    }
+  }, [user?.id, apiFetch]);
+
+  useEffect(() => {
+    void refreshMapStatus();
+  }, [refreshMapStatus, publicSettingsOpen]);
+
+  const handleRenewMap = async () => {
+    try {
+      await apiFetch('/api/public/map/renew', { method: 'POST' });
+      toast('Map visibility renewed for 30 days');
+      setMapTick((t) => t + 1);
+      await refreshMapStatus();
+      await refreshBootstrap();
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Could not renew');
+    }
+  };
+
   const agencyOwnerPanel =
     isAgencyOwner && myProviderProfile?.agency ? (
       <AgencyOwnerPanel
@@ -2387,6 +2500,17 @@ export default function App() {
           invisible={Boolean(user?.invisible)}
           providerSubscribed={providerDash.subscribed}
           providers={providers}
+          globalPins={globalPins}
+          onViewportChange={handleViewportChange}
+          onPickGlobalPin={(pin) =>
+            toast(
+              `${pin.name} · ${
+                pin.kind === 'provider'
+                  ? `Service provider${pin.trade ? ` (${pin.trade})` : ''}`
+                  : 'User'
+              }${pin.online ? '' : ' · offline'}`
+            )
+          }
           agencies={agencies}
           onPickAgency={(id) => {
             setPinModalProviderId(null);
@@ -2610,6 +2734,8 @@ export default function App() {
             </button>
           </div>
         </div>
+
+        {user && activeRole !== 'admin' && <LiveChat items={liveChatItems} onSend={sendLiveChat} />}
 
         <div id="toast" className={toastOn ? 'on' : ''}>
           {toastMsg}
@@ -3309,6 +3435,28 @@ export default function App() {
                   <b>My map &amp; privacy settings</b>
                   <span className="mut">100 m pairing</span>
                 </div>
+                {mapStatus?.eligible && (
+                  <div
+                    className="mut"
+                    style={{
+                      marginTop: '6px',
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      gap: '8px',
+                    }}
+                  >
+                    <span>
+                      Public map pin:{' '}
+                      {mapStatus.active
+                        ? `active until ${new Date(mapStatus.expiresAt || 0).toLocaleDateString()}`
+                        : 'expired. Renew to appear on the map again'}
+                    </span>
+                    <button type="button" className="chip" onClick={handleRenewMap}>
+                      Renew{mapStatus.renewCost ? ` (${mapStatus.renewCost})` : ''}
+                    </button>
+                  </div>
+                )}
                 <div className="chips">
                   <button
                     type="button"

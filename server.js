@@ -8,6 +8,8 @@ import { Server as SocketIOServer } from 'socket.io';
 const NAIROBI_CENTER = { lat: -1.2921, lng: 36.8219 };
 const SUBSCRIPTION_COST = 250;
 const AGENCY_SUBSCRIPTION_COST = 750;
+// Public users get a 30-day map presence window at registration. Renewal price in coins (0 = free).
+const PUBLIC_MAP_RENEWAL_COST = 0;
 const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
 const SESSION_SECRET = crypto.randomBytes(32).toString('hex');
 
@@ -1022,6 +1024,222 @@ function pushNearbyUpdates(skipSocketId) {
   }
 }
 
+// =========================================================================
+// Live chat (6 permitted activity kinds only) + global public map
+// =========================================================================
+const LIVECHAT_KINDS = new Set(['comment', 'question', 'gift', 'like', 'follow', 'join']);
+const LIVECHAT_MAX = 60;
+const liveChat = []; // oldest first, capped
+let nextChatId = 1;
+const chatRate = new Map(); // userId -> { times: number[], lastText, lastTextAt }
+const chatCooldown = new Map(); // `${kind}:${userId}:${targetId}` -> timestamp
+const onlineUsers = new Map(); // userId -> open socket count
+const mapSubscriptions = []; // map presence start / renewal records for public users
+let nextMapSubId = 1;
+let mapChangedTimer = null;
+
+function chatDisplayName(u) {
+  if (!u) return 'Someone';
+  if (u.role === 'public' && (u.discreet || u.invisible)) return 'Someone';
+  return String(u.username || 'Someone').slice(0, 40);
+}
+
+function pushChat(item) {
+  if (!LIVECHAT_KINDS.has(item.kind)) return null;
+  const full = { id: nextChatId++, at: Date.now(), ...item };
+  liveChat.push(full);
+  if (liveChat.length > LIVECHAT_MAX) liveChat.shift();
+  io.emit('event', { type: 'livechat:item', data: full });
+  return full;
+}
+
+// Returns true once per cooldown window (prevents duplicate like/follow activity events)
+function chatCooldownOk(kind, userId, targetId, ms) {
+  const key = `${kind}:${userId}:${targetId}`;
+  const now = Date.now();
+  const last = chatCooldown.get(key);
+  if (last && now - last < ms) return false;
+  chatCooldown.set(key, now);
+  if (chatCooldown.size > 5000) {
+    for (const [k, t] of chatCooldown) if (now - t > 120000) chatCooldown.delete(k);
+  }
+  return true;
+}
+
+// Spam protection for typed comments / questions
+function chatTextAllowed(userId, text) {
+  const now = Date.now();
+  const st = chatRate.get(userId) || { times: [], lastText: '', lastTextAt: 0 };
+  st.times = st.times.filter((t) => now - t < 10000);
+  if (st.times.length && now - st.times[st.times.length - 1] < 1000) return 'Slow down a little';
+  if (st.times.length >= 5) return 'You are sending too fast. Wait a few seconds.';
+  if (st.lastText === text && now - st.lastTextAt < 15000) return 'Duplicate message';
+  st.times.push(now);
+  st.lastText = text;
+  st.lastTextAt = now;
+  chatRate.set(userId, st);
+  return '';
+}
+
+function scheduleMapChanged() {
+  if (mapChangedTimer) return;
+  mapChangedTimer = setTimeout(() => {
+    mapChangedTimer = null;
+    io.emit('event', { type: 'map:changed', data: {} });
+  }, 800);
+}
+
+function publicMapExpiresAt(u) {
+  return Number(u.mapExpiresAt || (u.createdAt || 0) + THIRTY_DAYS_MS);
+}
+
+function startPublicMapWindow(u, cost, type) {
+  const now = Date.now();
+  const base = type === 'renewal' && publicMapExpiresAt(u) > now ? publicMapExpiresAt(u) : now;
+  u.mapExpiresAt = base + THIRTY_DAYS_MS;
+  mapSubscriptions.unshift({ id: nextMapSubId++, userId: u.id, type, startAt: now, expiresAt: u.mapExpiresAt, cost });
+  if (mapSubscriptions.length > 5000) mapSubscriptions.length = 5000;
+}
+
+function coarse(n) {
+  return Number(Number(n).toFixed(3));
+}
+
+// Public pin location is coarsened (~110 m) so raw GPS is never exposed.
+function savePublicMapLocation(u, lat, lng) {
+  if (!u || !u.locationOn || u.invisible || u.discreet) return;
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
+  if (lat < -90 || lat > 90 || lng < -180 || lng > 180) return;
+  const nextLat = coarse(lat);
+  const nextLng = coarse(lng);
+  const changed = u.mapLat !== nextLat || u.mapLng !== nextLng;
+  u.mapLat = nextLat;
+  u.mapLng = nextLng;
+  u.mapSavedAt = Date.now();
+  if (changed) scheduleMapChanged();
+}
+
+app.get('/api/livechat', requireAuth, (_req, res) => {
+  res.json({ items: liveChat.slice(-40) });
+});
+
+app.post('/api/livechat/comment', requireAuth, (req, res) => {
+  const u = users.get(req.session.userId);
+  const text = typeof req.body?.text === 'string' ? req.body.text.replace(/\s+/g, ' ').trim().slice(0, 200) : '';
+  if (!text) {
+    res.status(400).json({ error: 'Type a message' });
+    return;
+  }
+  const blocked = chatTextAllowed(req.session.userId, text);
+  if (blocked) {
+    res.status(429).json({ error: blocked });
+    return;
+  }
+  const item = pushChat({
+    kind: req.body?.question ? 'question' : 'comment',
+    userId: req.session.userId,
+    name: u ? (u.isGuest ? 'Guest' : chatDisplayName(u)) : 'Guest',
+    text,
+  });
+  res.status(201).json({ ok: true, id: item?.id });
+});
+
+app.get('/api/public/map/status', requireAuth, (req, res) => {
+  const u = users.get(req.session.userId);
+  if (!u || u.isGuest) {
+    res.json({ eligible: false });
+    return;
+  }
+  const exp = publicMapExpiresAt(u);
+  res.json({
+    eligible: true,
+    active: exp > Date.now(),
+    expiresAt: exp,
+    renewCost: PUBLIC_MAP_RENEWAL_COST,
+    hasLocation: Number.isFinite(u.mapLat),
+  });
+});
+
+app.post('/api/public/map/renew', requireAuth, (req, res) => {
+  const u = users.get(req.session.userId);
+  if (!u || u.isGuest) {
+    res.status(403).json({ error: 'Register an account to appear on the map' });
+    return;
+  }
+  const cost = PUBLIC_MAP_RENEWAL_COST;
+  if (cost > 0) {
+    if (Number(u.coinBalance || 0) < cost) {
+      res.status(400).json({ error: `You need ${cost} Coins in your wallet to renew map visibility.` });
+      return;
+    }
+    u.coinBalance = Number(u.coinBalance) - cost;
+    recordBankingEntry({ source: 'subscription', amount: cost, label: `${u.username} · Public map renewal`, code: 'MAP-RENEW' });
+  }
+  startPublicMapWindow(u, cost, 'renewal');
+  scheduleMapChanged();
+  res.json({ ok: true, expiresAt: u.mapExpiresAt, coinBalance: u.coinBalance });
+});
+
+// Global public map feed. Backend decides who is visible (subscription expiry, blacklist, opt-out).
+// Returns public users + service providers inside the requested viewport; agencies come from /api/bootstrap.
+app.get('/api/map/participants', requireAuth, (req, res) => {
+  const now = Date.now();
+  const q = req.query;
+  const west = Number(q.w);
+  const south = Number(q.s);
+  const east = Number(q.e);
+  const north = Number(q.n);
+  const hasBox = [west, south, east, north].every((n) => Number.isFinite(n));
+  const limit = Math.min(600, Math.max(1, Math.floor(Number(q.limit)) || 300));
+  const inBox = (lat, lng) =>
+    !hasBox || (lat >= south && lat <= north && (west <= east ? lng >= west && lng <= east : lng >= west || lng <= east));
+  const out = [];
+
+  for (const u of users.values()) {
+    if (u.isGuest || u.id === req.session.userId) continue;
+    if (u.role !== 'public' || findProviderByUserId(u.id)) continue; // providers/agencies are listed from their own record
+    if (u.invisible || u.discreet) continue; // user chose not to share a public map location
+    if (publicMapExpiresAt(u) <= now) continue; // subscription expired
+    if (!Number.isFinite(u.mapLat) || !Number.isFinite(u.mapLng)) continue;
+    if (!inBox(u.mapLat, u.mapLng)) continue;
+    out.push({
+      key: `u:${u.id}`,
+      kind: 'public',
+      id: u.id,
+      name: chatDisplayName(u),
+      lat: u.mapLat,
+      lng: u.mapLng,
+      online: onlineUsers.has(u.id),
+    });
+  }
+  for (const p of providers.values()) {
+    if (p.kind === 'agency' || p.status !== 'active' || p.blacklisted || p.invisible) continue;
+    if (!p.posted || !isProviderSubscribed(p)) continue; // expiry enforced here, not in the browser
+    const lat = Number(p.lat);
+    const lng = Number(p.lng);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng) || !inBox(lat, lng)) continue;
+    out.push({
+      key: `p:${p.id}`,
+      kind: 'provider',
+      id: p.id,
+      name: p.name,
+      trade: p.trade,
+      lat: coarse(lat),
+      lng: coarse(lng),
+      online: p.userId ? onlineUsers.has(p.userId) : false,
+    });
+  }
+
+  const total = out.length;
+  if (total > limit) {
+    const cLat = hasBox ? (south + north) / 2 : 0;
+    const cLng = hasBox ? (west + east) / 2 : 0;
+    out.sort((a, b) => (a.lat - cLat) ** 2 + (a.lng - cLng) ** 2 - ((b.lat - cLat) ** 2 + (b.lng - cLng) ** 2));
+    out.length = limit;
+  }
+  res.json({ participants: out, total, truncated: total > limit });
+});
+
 io.on('connection', (socket) => {
   socket.data.role = 'public';
   socket.data.invisible = false;
@@ -1031,6 +1249,17 @@ io.on('connection', (socket) => {
     if (!payload) return;
     socket.data.session = payload;
     socket.data.userId = payload.userId;
+    if (socket.data.presenceUserId !== payload.userId) {
+      if (socket.data.presenceUserId) {
+        const prevCount = (onlineUsers.get(socket.data.presenceUserId) || 1) - 1;
+        if (prevCount <= 0) onlineUsers.delete(socket.data.presenceUserId);
+        else onlineUsers.set(socket.data.presenceUserId, prevCount);
+      }
+      socket.data.presenceUserId = payload.userId;
+      const nextCount = (onlineUsers.get(payload.userId) || 0) + 1;
+      onlineUsers.set(payload.userId, nextCount);
+      if (nextCount === 1) scheduleMapChanged();
+    }
     if (payload.role === 'provider' || payload.role === 'public') {
       socket.data.role = payload.role;
     }
@@ -1104,6 +1333,7 @@ io.on('connection', (socket) => {
         if (u.role === 'public' && (u.discreet || u.invisible)) {
           socket.data.invisible = true;
         }
+        savePublicMapLocation(u, lat, lng);
       }
       const p = findProviderByUserId(socket.data.userId);
       if (p) {
@@ -1168,6 +1398,15 @@ io.on('connection', (socket) => {
   });
 
   socket.on('disconnect', () => {
+    if (socket.data.presenceUserId) {
+      const c = (onlineUsers.get(socket.data.presenceUserId) || 1) - 1;
+      if (c <= 0) {
+        onlineUsers.delete(socket.data.presenceUserId);
+        scheduleMapChanged();
+      } else {
+        onlineUsers.set(socket.data.presenceUserId, c);
+      }
+    }
     userLocations.delete(socket.id);
     pushNearbyUpdates(socket.id);
   });
@@ -1245,10 +1484,14 @@ app.post('/api/auth/register', (req, res) => {
     newcomerAlertSent: role === 'provider',
     lat: coords.lat,
     lng: coords.lng,
+    ...(chosenRole === 'public' ? { mapLat: coarse(coords.lat), mapLng: coarse(coords.lng), mapSavedAt: Date.now() } : {}),
     createdAt: Date.now(),
   };
   users.set(userId, newUserRow);
   usersByName.set(cleanUser.toLowerCase(), userId);
+  startPublicMapWindow(newUserRow, 0, 'initial');
+  pushChat({ kind: 'join', name: cleanUser });
+  scheduleMapChanged();
 
   if (role === 'provider') {
     broadcastAlertToPublicUsers({
@@ -1492,6 +1735,8 @@ app.post('/api/location', requireAuth, (req, res) => {
     }
     u.lat = cleanLat;
     u.lng = cleanLng;
+    if (on) savePublicMapLocation(u, cleanLat, cleanLng);
+    if (typeof invisible === 'boolean' || typeof enabled === 'boolean') scheduleMapChanged();
   }
 
   const myProvider = findProviderByUserId(session.userId);
@@ -1638,6 +1883,10 @@ app.post('/api/public/settings', requireAuth, (req, res) => {
   if (u.role === 'public' && u.locationOn && !nextDiscreet) {
     notifyNearbyProvidersOfPublicUser(u, { forceAlert: true });
   }
+  if (u.locationOn && !nextDiscreet) {
+    savePublicMapLocation(u, u.lat, u.lng);
+  }
+  scheduleMapChanged();
   pushNearbyUpdates();
   broadcast('presence:updated', { userId: session.userId, locationOn: u.locationOn, discreet: nextDiscreet });
 
@@ -2001,6 +2250,9 @@ app.post('/api/providers/:id/follow', requireAuth, (req, res) => {
     follows.add(key);
     p.followersCount += 1;
     following = true;
+    if (chatCooldownOk('follow', userId, providerId, 60000)) {
+      pushChat({ kind: 'follow', name: chatDisplayName(users.get(userId)), target: p.name });
+    }
   }
 
   broadcast('provider:updated', serializeProvider(p));
@@ -2026,6 +2278,9 @@ app.post('/api/providers/:id/like', requireAuth, (req, res) => {
     likes.add(key);
     p.likesCount += 1;
     liked = true;
+    if (chatCooldownOk('like', userId, providerId, 60000)) {
+      pushChat({ kind: 'like', name: chatDisplayName(users.get(userId)), target: p.name });
+    }
   }
 
   broadcast('provider:updated', serializeProvider(p));
@@ -2395,6 +2650,7 @@ app.post('/api/providers/post', requireAuth, (req, res) => {
     const serialized = serializeProvider(myProvider, true);
     broadcast('providers:changed', serializeProvider(myProvider, false));
     broadcast('provider:updated', serializeProvider(myProvider, false));
+    scheduleMapChanged();
     res.json({ ok: true, published: publishedNow, profile: serialized });
     return;
   }
@@ -2458,6 +2714,7 @@ app.post('/api/providers/post', requireAuth, (req, res) => {
     live: true,
     posted: true,
   });
+  scheduleMapChanged();
 
   res.json({ ok: true, profile: serialized });
 });
@@ -3189,6 +3446,7 @@ app.post('/api/wallet/subscribe', requireAuth, (req, res) => {
     logAgencyAudit(myProvider, 'subscription_paid', { amount: cost, expiresAt: newExpiry });
   }
   broadcast('provider:updated', serializeProvider(myProvider));
+  scheduleMapChanged();
   res.json({
     ok: true,
     subscriptionExpiresAt: newExpiry,
@@ -3270,6 +3528,7 @@ app.post('/api/rewards', requireAuth, (req, res) => {
     );
   }
 
+  pushChat({ kind: 'gift', name: chatDisplayName(sender), target: targetProvider.name, amount: parsedCoins });
   broadcast('wallet:updated', { userId: sender.id, providerId: targetProvider.id });
   broadcast('provider:updated', serializeProvider(targetProvider));
 
@@ -3732,6 +3991,7 @@ app.post('/api/admin/agencies/:id/review', requireAdmin, (req, res) => {
       : 'Your agency registration was rejected by admin. Your advert will not be published.'
   );
   broadcast('provider:updated', serializeProvider(row));
+  scheduleMapChanged();
   res.json({ ok: true, approvalStatus: row.approvalStatus });
 });
 
@@ -3969,6 +4229,7 @@ app.post('/api/admin/providers/:id/blacklist', requireAdmin, (req, res) => {
   }
 
   broadcast('providers:changed', serializeProvider(provider));
+  scheduleMapChanged();
   res.json({ ok: true, blacklisted: nextBlacklisted });
 });
 
@@ -3997,6 +4258,18 @@ app.post('/api/admin/providers/:id/expire', requireAdmin, (req, res) => {
   }
 
   broadcast('provider:updated', serializeProvider(provider));
+  scheduleMapChanged();
+  res.json({ ok: true });
+});
+
+app.post('/api/admin/users/:id/expire-map', requireAdmin, (req, res) => {
+  const u = users.get(req.params.id);
+  if (!u || u.isGuest) {
+    res.status(404).json({ error: 'User not found' });
+    return;
+  }
+  u.mapExpiresAt = Date.now() - 1000;
+  scheduleMapChanged();
   res.json({ ok: true });
 });
 
