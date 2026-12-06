@@ -538,11 +538,12 @@ function logAgencyAudit(agency, action, extra = {}) {
   if (agencyAudit.length > 2000) agencyAudit.length = 2000;
 }
 
-// Visible to the public only when approved + subscription active + not suspended.
+// Visible to the public only when posted + approved + subscription active + not suspended.
 function isAgencyPublished(row) {
   return Boolean(
     row &&
       row.kind === 'agency' &&
+      row.posted &&
       row.approvalStatus === 'approved' &&
       row.status === 'active' &&
       !row.blacklisted &&
@@ -564,6 +565,7 @@ function serializeAgencyDetails(row) {
     whatsapp: row.whatsapp || '',
     thumbnail: row.thumbnail || '',
     approvalStatus: row.approvalStatus || 'pending',
+    posted: Boolean(row.posted),
     published: isAgencyPublished(row),
   };
 }
@@ -2346,8 +2348,32 @@ app.post('/api/providers/post', requireAuth, (req, res) => {
     res.status(403).json({ error: 'Your account is blacklisted by admin.' });
     return;
   }
+  const cost = subscriptionCostFor(myProvider);
   if (!isProviderSubscribed(myProvider)) {
-    res.status(403).json({ error: 'Subscribe first (KES 250) before posting to the map and provider list.' });
+    res.status(403).json({ error: `Subscribe first (KES ${cost}) before posting to the map and provider list.` });
+    return;
+  }
+
+  if (myProvider.kind === 'agency') {
+    if (myProvider.approvalStatus === 'rejected') {
+      res.status(403).json({ error: 'Your agency registration was rejected by admin.' });
+      return;
+    }
+    myProvider.posted = true;
+    logAgencyAudit(myProvider, 'agency_posted');
+    const publishedNow = isAgencyPublished(myProvider);
+    addNotification(
+      session.userId,
+      myProvider.id,
+      'Agency posted',
+      publishedNow
+        ? 'Your agency is now live on the service provider list and on the map as a blue dot.'
+        : 'Your agency is posted and will appear on the service provider list and map as a blue dot once admin approves registration.'
+    );
+    const serialized = serializeProvider(myProvider, true);
+    broadcast('providers:changed', serializeProvider(myProvider, false));
+    broadcast('provider:updated', serializeProvider(myProvider, false));
+    res.json({ ok: true, published: publishedNow, profile: serialized });
     return;
   }
 
@@ -3103,9 +3129,7 @@ app.post('/api/wallet/subscribe', requireAuth, (req, res) => {
 
   myProvider.walletBalance -= cost;
   myProvider.subscriptionExpiresAt = newExpiry;
-  if (isAgency) {
-    myProvider.posted = true; // agency adverts publish automatically once approved + subscribed
-  } else if (!wasSubscribed) {
+  if (!wasSubscribed) {
     // New or expired subscription requires final POST step to publish on map & list
     myProvider.posted = false;
     myProvider.isLive = false;
@@ -3116,9 +3140,7 @@ app.post('/api/wallet/subscribe', requireAuth, (req, res) => {
     myProvider.id,
     'Subscription active',
     isAgency
-      ? `KES ${cost} was debited from your private wallet. Your agency subscription is active for 30 days.${
-          myProvider.approvalStatus === 'approved' ? ' Your advert is live.' : ' Your advert goes live once admin approves your registration.'
-        }`
+      ? `KES ${cost} was debited from your private wallet. Your agency subscription is active for 30 days. Click POST to appear on the service provider list and map as a blue dot.`
       : `KES ${cost} was debited from your private wallet. Your monthly subscription is active for 30 days. Click POST to appear on the map & service provider list.`
   );
   recordBankingEntry({

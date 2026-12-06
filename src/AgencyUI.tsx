@@ -22,6 +22,7 @@ export interface AgencyDetails {
   whatsapp: string;
   thumbnail: string;
   approvalStatus: 'pending' | 'approved' | 'rejected';
+  posted?: boolean;
   published: boolean;
 }
 
@@ -63,6 +64,7 @@ const ACTION_LABELS: Record<string, string> = {
   wallet_credited: 'Wallet credited',
   subscription_paid: 'Subscription paid',
   subscription_expired: 'Subscription expired',
+  agency_posted: 'Posted to directory & map',
   registration_approved: 'Registration approved',
   registration_rejected: 'Registration rejected',
   agency_suspended: 'Suspended by admin',
@@ -432,6 +434,7 @@ export function AgencyOwnerPanel({
   historyKey,
   onEdit,
   onWallet,
+  onPost,
 }: {
   agency: AgencyDetails;
   name: string;
@@ -443,6 +446,7 @@ export function AgencyOwnerPanel({
   historyKey: string;
   onEdit: () => void;
   onWallet?: () => void;
+  onPost?: () => void;
 }) {
   const [history, setHistory] = useState<AgencyAuditItem[]>([]);
   useEffect(() => {
@@ -459,12 +463,14 @@ export function AgencyOwnerPanel({
     agency.approvalStatus === 'rejected'
       ? 'Registration rejected by admin'
       : agency.published
-        ? 'Advert is live on the Agency list and map'
-        : agency.approvalStatus === 'pending'
-          ? 'Waiting for admin approval'
-          : !subscribed
-            ? `Approved. Subscribe (KES ${subCost}) to publish`
-            : 'Advert hidden';
+        ? 'Advert is live on the Agency list and map (blue dot)'
+        : !subscribed
+          ? `Subscription inactive — deposit & subscribe (KES ${subCost}) in Wallet`
+          : !agency.posted
+            ? 'Subscription active — click POST to go to the service provider list & map'
+            : agency.approvalStatus === 'pending'
+              ? 'Posted & subscribed — waiting for admin approval'
+              : 'Advert hidden';
 
   return (
     <>
@@ -482,6 +488,32 @@ export function AgencyOwnerPanel({
           Subscription: {subscribed ? `active · ${daysLeft} days left` : 'inactive'} · Wallet: KES {balance}
         </div>
       </div>
+      {subscribed && onPost && (
+        <div
+          className="card"
+          style={{
+            marginTop: '10px',
+            border: agency.posted ? '1px solid var(--ok)' : `1px solid ${BLUE}`,
+          }}
+        >
+          <b style={{ color: agency.posted ? 'var(--ok)' : '#60A5FA' }}>
+            {agency.posted ? 'Posted to Service Provider List & Map ✓' : 'Final Step: POST to Service Provider List & Map'}
+          </b>
+          <div className="mut" style={{ marginTop: '4px' }}>
+            {agency.posted
+              ? 'Your agency appears in the Agency category and as a blue dot on the map.'
+              : 'Subscription is paid! Click the POST icon to place your agency on the service provider list and map as a blue dot.'}
+          </div>
+          <button
+            type="button"
+            className="btn sm"
+            style={{ marginTop: '8px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px' }}
+            onClick={onPost}
+          >
+            <span aria-hidden="true">📤</span> POST
+          </button>
+        </div>
+      )}
       <div className="grid">
         {onWallet && <button className="btn sm" onClick={onWallet}>Wallet · Deposit · Subscribe</button>}
         <button className="btn ghost sm" onClick={onEdit}>Edit agency &amp; branches</button>

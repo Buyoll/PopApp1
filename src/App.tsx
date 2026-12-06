@@ -1987,7 +1987,7 @@ export default function App() {
       await refreshBootstrap();
       toast(
         myProviderProfile?.kind === 'agency'
-          ? 'Subscription active! Your agency advert is published once admin approves it.'
+          ? 'Subscription active! Click the POST icon to go to the service provider list and map as a blue dot.'
           : 'Subscription active! Now click POST to appear on the map & service provider list.'
       );
     } catch (err) {
@@ -1996,6 +1996,26 @@ export default function App() {
   };
 
   const handlePostToMap = async () => {
+    if (myProviderProfile?.kind === 'agency') {
+      try {
+        const res = await apiFetch<{ ok: boolean; published?: boolean }>('/api/providers/post', {
+          method: 'POST',
+          body: JSON.stringify({}),
+        });
+        await refreshBootstrap();
+        setTab('home');
+        setOverlay(null);
+        toast(
+          res.published
+            ? 'Posted! Your agency is now live on the service provider list and map as a blue dot.'
+            : 'Posted! Waiting for admin approval to appear on the service provider list and map.'
+        );
+      } catch (err) {
+        toast(err instanceof Error ? err.message : 'Could not post agency');
+      }
+      return;
+    }
+
     const submitPost = async (lat?: number, lng?: number) => {
       try {
         await apiFetch('/api/providers/post', {
@@ -2238,9 +2258,10 @@ export default function App() {
         daysLeft={providerDash.daysLeft ?? 0}
         subCost={subCost}
         apiFetch={apiFetch}
-        historyKey={`${providerDash.balance}-${providerDash.subscribed}-${myDeposits.map((d) => d.status).join('')}`}
+        historyKey={`${providerDash.balance}-${providerDash.subscribed}-${providerDash.posted}-${myDeposits.map((d) => d.status).join('')}`}
         onEdit={() => setAgencyFormMode('edit')}
         onWallet={providerExpired ? undefined : () => setTab('wal')}
+        onPost={!providerExpired ? handlePostToMap : undefined}
       />
     ) : null;
   const providerFirstName = ((myProviderProfile && myProviderProfile.n) || (user && user.name) || 'Friend')
@@ -4611,7 +4632,7 @@ export default function App() {
               Withdraw coins to cash (M-Pesa)
             </button>
 
-            {providerDash.subscribed && !isAgencyOwner && (
+            {providerDash.subscribed && (
               <div
                 className="card"
                 style={{
@@ -4625,17 +4646,28 @@ export default function App() {
                     : 'Last Step: POST to Service Provider List & Map'}
                 </b>
                 <div className="mut" style={{ marginTop: '4px' }}>
-                  {providerDash.posted
-                    ? 'You are live on the map and service provider list. Public users within 100 m see you move and can order you.'
-                    : 'Subscription is paid! Click POST now to appear on the map and the service provider list below the map.'}
+                  {isAgencyOwner
+                    ? providerDash.posted
+                      ? 'Your agency is posted and appears on the service provider list (Agency category) and map as a blue dot.'
+                      : 'Subscription is paid! Click the POST icon now so your agency goes directly to the service provider list and map as a blue dot.'
+                    : providerDash.posted
+                      ? 'You are live on the map and service provider list. Public users within 100 m see you move and can order you.'
+                      : 'Subscription is paid! Click POST now to appear on the map and the service provider list below the map.'}
                 </div>
                 <button
                   type="button"
                   className="btn"
-                  style={{ marginTop: '10px' }}
+                  style={{ marginTop: '10px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px' }}
                   onClick={handlePostToMap}
                 >
-                  {providerDash.posted ? 'POST (Refresh Live Location)' : 'POST'}
+                  <span aria-hidden="true">📤</span>{' '}
+                  {isAgencyOwner
+                    ? providerDash.posted
+                      ? 'POST ✓'
+                      : 'POST'
+                    : providerDash.posted
+                      ? 'POST (Refresh Live Location)'
+                      : 'POST'}
                 </button>
               </div>
             )}
