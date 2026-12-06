@@ -538,13 +538,13 @@ function logAgencyAudit(agency, action, extra = {}) {
   if (agencyAudit.length > 2000) agencyAudit.length = 2000;
 }
 
-// Visible to the public only when posted + approved + subscription active + not suspended.
+// Visible to the public and providers once posted + subscribed + active + not rejected/suspended.
 function isAgencyPublished(row) {
   return Boolean(
     row &&
       row.kind === 'agency' &&
       row.posted &&
-      row.approvalStatus === 'approved' &&
+      row.approvalStatus !== 'rejected' &&
       row.status === 'active' &&
       !row.blacklisted &&
       isProviderSubscribed(row)
@@ -1910,11 +1910,33 @@ app.get('/api/bootstrap', (req, res) => {
   }
   const recentChats = Array.from(recentChatsMap.values()).sort((a, b) => b.createdAt - a.createdAt);
 
+  const providerInboxMap = new Map();
+  if (myProviderRow) {
+    for (const m of messages) {
+      if (m.providerId === myProviderRow.id && m.userId !== session.userId) {
+        const senderUser = users.get(m.userId);
+        if (senderUser) {
+          providerInboxMap.set(m.userId, {
+            userId: senderUser.id,
+            userName: senderUser.username,
+            userInitials: makeInitials(senderUser.username),
+            userRole: senderUser.role,
+            lastSender: m.sender,
+            lastMessage: m.body,
+            createdAt: m.createdAt,
+          });
+        }
+      }
+    }
+  }
+  const providerInbox = Array.from(providerInboxMap.values()).sort((a, b) => b.createdAt - a.createdAt);
+
   res.json({
     providers: visibleProviders,
     agencies: Array.from(providers.values()).filter(isAgencyPublished).map(serializeAgencyPublic),
     alerts: alertRows,
     recentChats,
+    providerInbox,
     user: {
       id: session.userId,
       name: session.username,
@@ -2367,8 +2389,8 @@ app.post('/api/providers/post', requireAuth, (req, res) => {
       myProvider.id,
       'Agency posted',
       publishedNow
-        ? 'Your agency is now live on the service provider list and on the map as a blue dot.'
-        : 'Your agency is posted and will appear on the service provider list and map as a blue dot once admin approves registration.'
+        ? 'Your agency is now live on the service provider list and on the map as a blue pin.'
+        : 'Your agency post could not be published right now.'
     );
     const serialized = serializeProvider(myProvider, true);
     broadcast('providers:changed', serializeProvider(myProvider, false));
@@ -2806,10 +2828,15 @@ app.get('/api/chat/:providerId', requireAuth, (req, res) => {
     !Number.isInteger(providerId) ||
     !provider ||
     provider.blacklisted ||
+    (provider.kind === 'agency' && provider.approvalStatus === 'rejected') ||
     !isProviderSubscribed(provider) ||
     (!provider.posted && !hasExistingThread)
   ) {
     res.status(403).json({ error: 'Chat is unavailable for this provider.' });
+    return;
+  }
+  if (provider.userId && provider.userId === userId) {
+    res.status(400).json({ error: 'Reply to incoming chats from your dashboard.' });
     return;
   }
 
@@ -2820,7 +2847,10 @@ app.get('/api/chat/:providerId', requireAuth, (req, res) => {
       userId,
       providerId,
       sender: 'p',
-      body: 'Hey, saw you pop up nearby. Free?',
+      body:
+        provider.kind === 'agency'
+          ? `Hello! Welcome to ${provider.name}. How can we help you today?`
+          : 'Hey, saw you pop up nearby. Free?',
       createdAt: Date.now(),
     };
     messages.push(starter);
@@ -2846,10 +2876,15 @@ app.post('/api/chat/:providerId', requireAuth, (req, res) => {
   if (
     !provider ||
     provider.blacklisted ||
+    (provider.kind === 'agency' && provider.approvalStatus === 'rejected') ||
     !isProviderSubscribed(provider) ||
     (!provider.posted && !hasExistingThread)
   ) {
     res.status(403).json({ error: 'Chat is unavailable for this provider.' });
+    return;
+  }
+  if (provider.userId && provider.userId === userId) {
+    res.status(400).json({ error: 'Reply to incoming chats from your dashboard.' });
     return;
   }
 
@@ -2861,9 +2896,10 @@ app.post('/api/chat/:providerId', requireAuth, (req, res) => {
     body: clean,
     createdAt: Date.now(),
   });
-  broadcast('chat:message', { userId, providerId, message: ['u', clean] }, { userId });
+  const senderName = users.get(userId)?.username || 'User';
+  broadcast('chat:message', { userId, providerId, providerName: provider.name, senderName, message: ['u', clean] }, { userId });
   if (provider.userId) {
-    broadcast('chat:message', { userId, providerId, message: ['u', clean] }, { userId: provider.userId });
+    broadcast('chat:message', { userId, providerId, providerName: provider.name, senderName, message: ['u', clean] }, { userId: provider.userId });
   }
   res.status(201).json({ message: ['u', clean] });
 });

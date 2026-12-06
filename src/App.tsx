@@ -13,10 +13,12 @@ import {
   AgencyForm,
   AgencyList,
   AgencyOwnerPanel,
+  AgencyProfileModal,
   type AgencyAdminItem,
   type AgencyAuditItem,
   type AgencyDetails,
   type AgencyPublic,
+  type InboxThread,
 } from './AgencyUI';
 
 type Role = 'public' | 'provider' | 'admin';
@@ -402,7 +404,9 @@ export default function App() {
   const [agencies, setAgencies] = useState<AgencyPublic[]>([]);
   const [agencyFormMode, setAgencyFormMode] = useState<null | 'register' | 'edit'>(null);
   const [agencyViewId, setAgencyViewId] = useState<number | null>(null);
+  const [agencyProfileId, setAgencyProfileId] = useState<number | null>(null);
   const [agencyListOpen, setAgencyListOpen] = useState(false);
+  const [providerInbox, setProviderInbox] = useState<InboxThread[]>([]);
   const [adminAgencies, setAdminAgencies] = useState<AgencyAdminItem[]>([]);
   const [adminAgencyAudit, setAdminAgencyAudit] = useState<AgencyAuditItem[]>([]);
   const [adminAgencyRevenue, setAdminAgencyRevenue] = useState(0);
@@ -579,6 +583,7 @@ export default function App() {
   const selectedCustomerRef = useRef<MapCustomer | null>(selectedCustomer);
   const chatModalCustomerRef = useRef<MapCustomer | null>(chatModalCustomer);
   const chatModalProviderRef = useRef<Provider | null>(chatModalProvider);
+  const myProviderIdRef = useRef<number | null>(null);
   const tokenRef = useRef<string | null>(token);
 
   useEffect(() => {
@@ -608,6 +613,10 @@ export default function App() {
   useEffect(() => {
     chatModalProviderRef.current = chatModalProvider;
   }, [chatModalProvider]);
+
+  useEffect(() => {
+    myProviderIdRef.current = myProviderProfile?.id ?? null;
+  }, [myProviderProfile]);
 
   useEffect(() => {
     tokenRef.current = token;
@@ -655,6 +664,7 @@ export default function App() {
           activity?: ActivityItem[];
           incomingOffers?: OfferItem[];
           recentChats?: RecentChatItem[];
+          providerInbox?: InboxThread[];
           agencies?: AgencyPublic[];
           nearbyCustomers?: MapCustomer[];
           notifications?: ProviderNotification[];
@@ -684,6 +694,7 @@ export default function App() {
           setActivity(data.activity || []);
           setIncomingOffers(data.incomingOffers || []);
           setRecentChats(data.recentChats || []);
+          setProviderInbox(data.providerInbox || []);
           setNearbyCustomers(data.nearbyCustomers || []);
           setNotifications(data.notifications || []);
           setMyDeposits(data.myDeposits || []);
@@ -836,6 +847,7 @@ export default function App() {
             userId: string;
             providerId: number;
             providerName?: string;
+            senderName?: string;
             message: [string, string];
           };
           const currentProv = providersRef.current[selectedIndexRef.current];
@@ -856,7 +868,6 @@ export default function App() {
           }
           if (
             userRef.current &&
-            userRef.current.role === 'public' &&
             payload.userId === userRef.current.id &&
             chatModalProviderRef.current &&
             payload.providerId === chatModalProviderRef.current.id
@@ -870,7 +881,6 @@ export default function App() {
             });
           } else if (
             userRef.current &&
-            userRef.current.role === 'public' &&
             payload.userId === userRef.current.id &&
             payload.message?.[0] === 'p'
           ) {
@@ -880,6 +890,8 @@ export default function App() {
           if (
             userRef.current &&
             userRef.current.role === 'provider' &&
+            payload.userId !== userRef.current.id &&
+            payload.providerId === myProviderIdRef.current &&
             selectedCustomerRef.current &&
             payload.userId === selectedCustomerRef.current.id
           ) {
@@ -894,6 +906,8 @@ export default function App() {
           if (
             userRef.current &&
             userRef.current.role === 'provider' &&
+            payload.userId !== userRef.current.id &&
+            payload.providerId === myProviderIdRef.current &&
             chatModalCustomerRef.current &&
             payload.userId === chatModalCustomerRef.current.id
           ) {
@@ -907,9 +921,12 @@ export default function App() {
           } else if (
             userRef.current &&
             userRef.current.role === 'provider' &&
+            payload.userId !== userRef.current.id &&
+            payload.providerId === myProviderIdRef.current &&
             payload.message?.[0] === 'u'
           ) {
-            toast(`New message from public user: ${payload.message[1]}`);
+            toast(`New message from ${payload.senderName || 'user'}: ${payload.message[1]}`);
+            refreshBootstrap();
           }
         }
       } catch {
@@ -1007,6 +1024,21 @@ export default function App() {
     );
   }, [providers, query]);
 
+  const filteredAgencies = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return agencies.filter(
+      (a) =>
+        !q ||
+        a.name.toLowerCase().includes(q) ||
+        a.description.toLowerCase().includes(q) ||
+        a.city.toLowerCase().includes(q) ||
+        a.address.toLowerCase().includes(q) ||
+        a.state.toLowerCase().includes(q) ||
+        a.country.toLowerCase().includes(q) ||
+        'agency'.includes(q)
+    );
+  }, [agencies, query]);
+
   const publicAlerts = useMemo(
     () =>
       alerts.filter(
@@ -1044,6 +1076,8 @@ export default function App() {
     setPinModalProviderId(null);
     setPinModalFallbackProvider(null);
     setPinModalCustomer(null);
+    setAgencyViewId(null);
+    setAgencyProfileId(null);
     setChatModalCustomer(null);
     setChatModalProvider(null);
     setModalChatMsgs([]);
@@ -1465,6 +1499,65 @@ export default function App() {
       toast(err instanceof Error ? err.message : 'Chat unavailable');
       setChatModalProvider(null);
     }
+  };
+
+  const handleOpenAgencyChat = async (agency: AgencyPublic) => {
+    if (myProviderProfile?.id === agency.id) {
+      toast('This is your own agency. Reply to incoming chats from your Agency Dashboard.');
+      return;
+    }
+    const initials =
+      agency.name
+        .split(/\s+/)
+        .filter(Boolean)
+        .slice(0, 2)
+        .map((w) => w[0]?.toUpperCase() || '')
+        .join('') || 'AG';
+    setAgencyViewId(null);
+    setAgencyProfileId(null);
+    setAgencyListOpen(false);
+    const syntheticAgencyProvider: Provider = {
+      kind: 'agency',
+      agency,
+      id: agency.id,
+      userId: null,
+      n: agency.name,
+      i: initials,
+      t: 'Agency',
+      d: Math.round(calcHaversineMeters(userLat, userLng, agency.lat, agency.lng)),
+      a: 0,
+      lat: agency.lat,
+      lng: agency.lng,
+      bio: agency.description,
+      about: agency.description,
+      gender: '',
+      sexualOrientation: '',
+      county: agency.state || agency.city,
+      city: agency.city,
+      f: 0,
+      l: 0,
+      ph: agency.phone,
+      sv: [['Agency service', 750]],
+      location: agency.address,
+      serviceMode: 'Incall',
+      incallPrice: null,
+      outcallPrice: null,
+      contactPref: 'Call or WhatsApp',
+      live: true,
+      posted: true,
+      locationOn: true,
+      balance: 0,
+      subscribed: true,
+      subscriptionExpiresAt: null,
+      daysLeft: 30,
+      photos: [],
+      photoCount: 0,
+      earnings: 0,
+      jobs: 0,
+      rating: 5,
+      status: 'active',
+    };
+    await handleOpenProviderChatModal(syntheticAgencyProvider);
   };
 
   const handleOpenChat = async () => {
@@ -2259,6 +2352,17 @@ export default function App() {
         subCost={subCost}
         apiFetch={apiFetch}
         historyKey={`${providerDash.balance}-${providerDash.subscribed}-${providerDash.posted}-${myDeposits.map((d) => d.status).join('')}`}
+        inbox={providerInbox}
+        onReplyChat={(t) =>
+          handleOpenCustomerChat({
+            id: t.userId,
+            name: t.userName,
+            initials: t.userInitials,
+            distanceM: 0,
+            lat: 0,
+            lng: 0,
+          })
+        }
         onEdit={() => setAgencyFormMode('edit')}
         onWallet={providerExpired ? undefined : () => setTab('wal')}
         onPost={!providerExpired ? handlePostToMap : undefined}
@@ -2285,7 +2389,11 @@ export default function App() {
           providers={providers}
           agencies={agencies}
           onPickAgency={(id) => {
+            setPinModalProviderId(null);
+            setPinModalFallbackProvider(null);
+            setPinModalCustomer(null);
             setAgencyListOpen(false);
+            setAgencyProfileId(null);
             setAgencyViewId(id);
           }}
           nearbyUsers={nearbyUsers}
@@ -3301,40 +3409,80 @@ export default function App() {
                   onChange={(e) => setQuery(e.target.value)}
                 />
                 <div id="pl" style={{ marginTop: '6px' }}>
-                  {filteredProviders.length ? (
-                    filteredProviders.map((p) => {
-                      const idx = providers.findIndex((x) => x.id === p.id);
-                      return (
-                        <button key={p.id} className="row" onClick={() => handlePickProvider(idx)}>
-                          <div className="av">{p.i}</div>
-                          <div className="grow">
-                            <b>{p.n}</b>
-                            <div className="mut">
-                              {p.t} · {p.d} m away · {p.photoCount} photos
-                            </div>
-                            {(p.vipBadge || p.bdsmBadge || (p.hasLiveShow && p.subscribed)) && (
-                              <div className="corner-badges" style={{ justifyContent: 'flex-start', marginTop: '4px' }}>
-                                {p.vipBadge && <span className="badge-tag badge-vip">VIP</span>}
-                                {p.bdsmBadge && <span className="badge-tag badge-bdsm">BDSM</span>}
-                                {p.hasLiveShow && p.subscribed && (
-                                  <span className="badge-tag badge-live-show">● LIVE CUM SHOW</span>
-                                )}
-                              </div>
-                            )}
+                  {filteredProviders.map((p) => {
+                    const idx = providers.findIndex((x) => x.id === p.id);
+                    return (
+                      <button key={p.id} className="row" onClick={() => handlePickProvider(idx)}>
+                        <div className="av">{p.i}</div>
+                        <div className="grow">
+                          <b>{p.n}</b>
+                          <div className="mut">
+                            {p.t} · {p.d} m away · {p.photoCount} photos
                           </div>
-                          <div style={{ textAlign: 'right' }}>
-                            <div className="price">KES {p.sv[0]?.[1] ?? 500}</div>
-                            <div
-                              className="mut"
-                              style={{ color: p.subscribed && p.live ? 'var(--ok)' : 'var(--warn)' }}
-                            >
-                              {!p.subscribed ? 'Expired' : p.live ? 'Live' : 'Offline'}
+                          {(p.vipBadge || p.bdsmBadge || (p.hasLiveShow && p.subscribed)) && (
+                            <div className="corner-badges" style={{ justifyContent: 'flex-start', marginTop: '4px' }}>
+                              {p.vipBadge && <span className="badge-tag badge-vip">VIP</span>}
+                              {p.bdsmBadge && <span className="badge-tag badge-bdsm">BDSM</span>}
+                              {p.hasLiveShow && p.subscribed && (
+                                <span className="badge-tag badge-live-show">● LIVE CUM SHOW</span>
+                              )}
                             </div>
+                          )}
+                        </div>
+                        <div style={{ textAlign: 'right' }}>
+                          <div className="price">KES {p.sv[0]?.[1] ?? 500}</div>
+                          <div
+                            className="mut"
+                            style={{ color: p.subscribed && p.live ? 'var(--ok)' : 'var(--warn)' }}
+                          >
+                            {!p.subscribed ? 'Expired' : p.live ? 'Live' : 'Offline'}
                           </div>
-                        </button>
-                      );
-                    })
-                  ) : (
+                        </div>
+                      </button>
+                    );
+                  })}
+                  {filteredAgencies.map((a) => (
+                    <button key={`ag-${a.id}`} className="row" onClick={() => setAgencyProfileId(a.id)}>
+                      {a.thumbnail ? (
+                        <img
+                          src={a.thumbnail}
+                          alt={a.name}
+                          loading="lazy"
+                          style={{ width: '44px', height: '44px', objectFit: 'cover', borderRadius: '50%', flexShrink: 0 }}
+                        />
+                      ) : (
+                        <div className="av" style={{ background: '#2563EB', color: '#FFFFFF' }}>
+                          {a.name.slice(0, 2).toUpperCase()}
+                        </div>
+                      )}
+                      <div className="grow">
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                          <b>{a.name}</b>
+                          <span
+                            className="badge-tag"
+                            style={{ background: '#2563EB', color: '#FFFFFF', border: '1px solid #FFFFFF' }}
+                          >
+                            ● Agency
+                          </span>
+                        </div>
+                        <div className="mut">
+                          {a.address ? `${a.address}, ` : ''}
+                          {a.city}, {a.country}
+                        </div>
+                        <div className="mut" style={{ marginTop: '2px' }}>
+                          {a.description.slice(0, 70)}
+                          {a.description.length > 70 ? '…' : ''}
+                        </div>
+                      </div>
+                      <div style={{ textAlign: 'right' }}>
+                        <div className="mut" style={{ color: '#60A5FA', fontWeight: 700 }}>
+                          📞 {a.phone}
+                        </div>
+                        <div className="mut">Profile ›</div>
+                      </div>
+                    </button>
+                  ))}
+                  {filteredProviders.length === 0 && filteredAgencies.length === 0 && (
                     <p className="mut">No one matches. Try another service.</p>
                   )}
                 </div>
@@ -3364,7 +3512,7 @@ export default function App() {
                         padding: 0,
                         cursor: 'pointer',
                       }}
-                      onClick={() => setAgencyViewId(a.id)}
+                      onClick={() => setAgencyProfileId(a.id)}
                     >
                       {a.thumbnail && (
                         <img
@@ -3395,7 +3543,7 @@ export default function App() {
                         </span>
                       </span>
                     </button>
-                    <div className="grid" style={{ marginTop: '8px' }}>
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '8px', marginTop: '8px' }}>
                       <a
                         className="btn sm"
                         href={`tel:${a.phone.replace(/[^\d+]/g, '')}`}
@@ -3405,6 +3553,7 @@ export default function App() {
                           display: 'flex',
                           alignItems: 'center',
                           justifyContent: 'center',
+                          marginTop: 0,
                         }}
                       >
                         📞 Call
@@ -3420,10 +3569,19 @@ export default function App() {
                           display: 'flex',
                           alignItems: 'center',
                           justifyContent: 'center',
+                          marginTop: 0,
                         }}
                       >
                         💬 WhatsApp
                       </a>
+                      <button
+                        type="button"
+                        className="btn ghost sm"
+                        style={{ marginTop: 0 }}
+                        onClick={() => handleOpenAgencyChat(a)}
+                      >
+                        ✉️ Chat
+                      </button>
                     </div>
                   </div>
                 ))}
@@ -5343,14 +5501,32 @@ export default function App() {
           onClose={() => setAgencyListOpen(false)}
           onOpen={(id) => {
             setAgencyListOpen(false);
-            setAgencyViewId(id);
+            setAgencyProfileId(id);
           }}
+          onChat={(a) => handleOpenAgencyChat(a)}
         />
       )}
       {agencyViewId !== null && agencies.find((a) => a.id === agencyViewId) && (
         <AgencyCardModal
           agency={agencies.find((a) => a.id === agencyViewId)!}
           onClose={() => setAgencyViewId(null)}
+          onChat={(a) => handleOpenAgencyChat(a)}
+          onVisitProfile={(a) => {
+            setAgencyViewId(null);
+            setAgencyProfileId(a.id);
+          }}
+        />
+      )}
+      {agencyProfileId !== null && agencies.find((a) => a.id === agencyProfileId) && (
+        <AgencyProfileModal
+          agency={agencies.find((a) => a.id === agencyProfileId)!}
+          onBack={() => {
+            const id = agencyProfileId;
+            setAgencyProfileId(null);
+            setAgencyViewId(id);
+          }}
+          onClose={() => setAgencyProfileId(null)}
+          onChat={(a) => handleOpenAgencyChat(a)}
         />
       )}
       {agencyFormMode && (
@@ -5663,10 +5839,16 @@ export default function App() {
                   style={
                     chatModalCustomer
                       ? { background: '#FACC15', color: '#010101', border: '1px solid #FFFFFF' }
-                      : { background: '#FE2C55', color: '#FFFFFF', border: '1px solid #FFFFFF' }
+                      : chatModalProvider?.kind === 'agency'
+                        ? { background: '#2563EB', color: '#FFFFFF', border: '1px solid #FFFFFF' }
+                        : { background: '#FE2C55', color: '#FFFFFF', border: '1px solid #FFFFFF' }
                   }
                 >
-                  {chatModalCustomer ? '● Public User' : '● Service Provider'}
+                  {chatModalCustomer
+                    ? '● Public User'
+                    : chatModalProvider?.kind === 'agency'
+                      ? '● Agency'
+                      : '● Service Provider'}
                 </span>
                 <b style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                   {chatModalCustomer ? chatModalCustomer.name : chatModalProvider?.n}
@@ -5692,7 +5874,9 @@ export default function App() {
                   ? `${chatModalCustomer.distanceM} m away${
                       chatModalCustomer.wantedService ? ` · ${chatModalCustomer.wantedService}` : ''
                     }`
-                  : `${chatModalProvider?.d ?? 0} m away · ${chatModalProvider?.t || ''}`}
+                  : chatModalProvider?.kind === 'agency'
+                    ? `${chatModalProvider.location ? `${chatModalProvider.location}, ` : ''}${chatModalProvider.city || 'Agency'}`
+                    : `${chatModalProvider?.d ?? 0} m away · ${chatModalProvider?.t || ''}`}
               </span>
               {chatModalCustomer && sanitizeTelHref(chatModalCustomer.phone) && (
                 <a
@@ -5706,6 +5890,20 @@ export default function App() {
                   }}
                 >
                   📞 Call {chatModalCustomer.phone}
+                </a>
+              )}
+              {!chatModalCustomer && chatModalProvider?.kind === 'agency' && sanitizeTelHref(chatModalProvider.ph) && (
+                <a
+                  href={sanitizeTelHref(chatModalProvider.ph)!}
+                  className="chip on"
+                  style={{
+                    textDecoration: 'none',
+                    minHeight: '28px',
+                    padding: '2px 10px',
+                    fontSize: '12px',
+                  }}
+                >
+                  📞 Call {chatModalProvider.ph}
                 </a>
               )}
             </div>

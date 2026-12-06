@@ -51,6 +51,16 @@ export interface AgencyAuditItem {
   expiresAt?: number;
 }
 
+export interface InboxThread {
+  userId: string;
+  userName: string;
+  userInitials: string;
+  userRole?: string;
+  lastSender: string;
+  lastMessage: string;
+  createdAt: number;
+}
+
 type ApiFetch = <T>(url: string, options?: RequestInit) => Promise<T>;
 
 const BLUE = '#2563EB';
@@ -312,59 +322,278 @@ export function AgencyForm({
 }
 
 // ---------------------------------------------------------------------------
-// Public advert card -> full details
+// Blue map pin card modal -> summary, contacts, physical location, chat -> Agency profile
 // ---------------------------------------------------------------------------
-export function AgencyCardModal({ agency, onClose }: { agency: AgencyPublic; onClose: () => void }) {
-  const [full, setFull] = useState(false);
+export function AgencyCardModal({
+  agency,
+  onClose,
+  onChat,
+  onVisitProfile,
+}: {
+  agency: AgencyPublic;
+  onClose: () => void;
+  onChat?: (agency: AgencyPublic) => void;
+  onVisitProfile?: (agency: AgencyPublic) => void;
+}) {
   const safeTel = telHref(agency.phone);
   const safeWa = waLink(agency.whatsapp);
+  const physicalLocation = [agency.address, agency.city, agency.state, agency.country].filter(Boolean).join(', ');
+  const summaryText =
+    agency.description.length > 140 ? `${agency.description.slice(0, 140)}…` : agency.description;
+
   return (
     <div
       className="pop-modal-backdrop"
       role="dialog"
       aria-modal="true"
-      aria-label="Agency advert"
+      aria-label="Agency summary card"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
       <div className="pop-modal" style={{ maxHeight: '90vh', overflowY: 'auto' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
-          <span className="badge-tag" style={{ background: BLUE, color: '#fff', border: '1px solid #fff' }}>● Agency</span>
-          <button type="button" className="chip" style={{ minHeight: '32px', padding: '4px 10px' }} onClick={onClose} aria-label="Close agency card">×</button>
+          <span className="badge-tag" style={{ background: BLUE, color: '#fff', border: '1px solid #fff' }}>
+            ● Agency
+          </span>
+          <button
+            type="button"
+            className="chip"
+            style={{ minHeight: '32px', padding: '4px 10px' }}
+            onClick={onClose}
+            aria-label="Close agency card"
+          >
+            ×
+          </button>
         </div>
-        <div style={{ display: 'flex', gap: '12px', marginTop: '10px', cursor: 'pointer' }} onClick={() => setFull((v) => !v)}>
+
+        <button
+          type="button"
+          onClick={() => onVisitProfile?.(agency)}
+          style={{
+            display: 'flex',
+            gap: '12px',
+            marginTop: '10px',
+            width: '100%',
+            textAlign: 'left',
+            background: 'transparent',
+            border: 0,
+            color: 'inherit',
+            padding: 0,
+            cursor: onVisitProfile ? 'pointer' : 'default',
+          }}
+        >
           {agency.thumbnail && (
-            <img src={agency.thumbnail} alt={`${agency.name} advert`} loading="lazy" style={{ width: '88px', height: '88px', objectFit: 'cover', borderRadius: '12px', flexShrink: 0 }} />
+            <img
+              src={agency.thumbnail}
+              alt={`${agency.name} advert`}
+              loading="lazy"
+              style={{ width: '84px', height: '84px', objectFit: 'cover', borderRadius: '12px', flexShrink: 0 }}
+            />
+          )}
+          <span style={{ minWidth: 0, display: 'block' }}>
+            <b style={{ fontSize: '17px', display: 'block' }}>{agency.name}</b>
+            <span className="mut" style={{ display: 'block', marginTop: '2px' }}>
+              📍 {physicalLocation || `${agency.city}, ${agency.country}`}
+            </span>
+            <span style={{ marginTop: '4px', display: 'block', fontSize: '13px', lineHeight: 1.4 }}>
+              {summaryText}
+            </span>
+          </span>
+        </button>
+
+        <div className="card" style={{ marginTop: '10px' }}>
+          <div className="mut">Physical location</div>
+          <div style={{ fontSize: '13px', marginTop: '2px' }}>
+            {physicalLocation || `${agency.city}, ${agency.country}`}
+          </div>
+          <div className="mut" style={{ marginTop: '6px' }}>Contact &amp; WhatsApp</div>
+          <div style={{ fontSize: '13px', marginTop: '2px' }}>
+            📞 {agency.phone} · 💬 {agency.whatsapp}
+          </div>
+        </div>
+
+        <div style={{ display: 'grid', gridTemplateColumns: onChat ? '1fr 1fr 1fr' : '1fr 1fr', gap: '8px', marginTop: '10px' }}>
+          <a
+            className="btn sm"
+            href={safeTel}
+            style={{ textAlign: 'center', textDecoration: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', marginTop: 0 }}
+          >
+            📞 Call
+          </a>
+          <a
+            className="btn ghost sm"
+            href={safeWa}
+            target="_blank"
+            rel="noopener noreferrer"
+            style={{ textAlign: 'center', textDecoration: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', marginTop: 0 }}
+          >
+            💬 WhatsApp
+          </a>
+          {onChat && (
+            <button
+              type="button"
+              className="btn ghost sm"
+              style={{ marginTop: 0 }}
+              onClick={() => onChat(agency)}
+            >
+              ✉️ Chat
+            </button>
+          )}
+        </div>
+
+        {onVisitProfile && (
+          <button
+            type="button"
+            className="btn sm"
+            style={{ marginTop: '8px' }}
+            onClick={() => onVisitProfile(agency)}
+          >
+            Visit agency profile ›
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Dedicated full Agency profile view
+// ---------------------------------------------------------------------------
+export function AgencyProfileModal({
+  agency,
+  onClose,
+  onBack,
+  onChat,
+}: {
+  agency: AgencyPublic;
+  onClose: () => void;
+  onBack?: () => void;
+  onChat?: (agency: AgencyPublic) => void;
+}) {
+  const safeTel = telHref(agency.phone);
+  const safeWa = waLink(agency.whatsapp);
+  const physicalLocation = [agency.address, agency.city, agency.state, agency.country].filter(Boolean).join(', ');
+  const mapLink = (lat: number, lng: number) => `https://www.openstreetmap.org/?mlat=${lat}&mlon=${lng}#map=16/${lat}/${lng}`;
+
+  return (
+    <div
+      className="pop-modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Agency profile"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div className="pop-modal" style={{ maxHeight: '92vh', overflowY: 'auto' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            {onBack && (
+              <button
+                type="button"
+                className="chip"
+                style={{ minHeight: '32px', padding: '4px 10px' }}
+                onClick={onBack}
+              >
+                ‹ Back
+              </button>
+            )}
+            <span className="badge-tag" style={{ background: BLUE, color: '#fff', border: '1px solid #fff' }}>
+              ● Agency Profile
+            </span>
+          </div>
+          <button
+            type="button"
+            className="chip"
+            style={{ minHeight: '32px', padding: '4px 10px' }}
+            onClick={onClose}
+            aria-label="Close agency profile"
+          >
+            ×
+          </button>
+        </div>
+
+        <div style={{ display: 'flex', gap: '12px', alignItems: 'center', marginTop: '12px' }}>
+          {agency.thumbnail ? (
+            <img
+              src={agency.thumbnail}
+              alt={agency.name}
+              style={{ width: '92px', height: '92px', objectFit: 'cover', borderRadius: '14px', flexShrink: 0 }}
+            />
+          ) : (
+            <div className="av" style={{ width: '64px', height: '64px', background: BLUE, color: '#fff', fontSize: '20px' }}>
+              {agency.name.slice(0, 2).toUpperCase()}
+            </div>
           )}
           <div style={{ minWidth: 0 }}>
-            <b style={{ fontSize: '17px' }}>{agency.name}</b>
-            <div className="mut">{agency.city}, {agency.country}</div>
-            <div style={{ marginTop: '4px' }}>{agency.description}</div>
+            <h1 style={{ margin: 0, fontSize: '20px' }}>{agency.name}</h1>
+            <div className="mut" style={{ marginTop: '2px' }}>
+              {agency.city}{agency.state ? `, ${agency.state}` : ''}, {agency.country}
+            </div>
           </div>
         </div>
-        <div className="grid" style={{ marginTop: '10px' }}>
-          <a className="btn sm" href={safeTel} style={{ textAlign: 'center', textDecoration: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>📞 Call</a>
-          <a className="btn ghost sm" href={safeWa} target="_blank" rel="noopener noreferrer" style={{ textAlign: 'center', textDecoration: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>💬 WhatsApp</a>
+
+        <div className="card" style={{ marginTop: '12px' }}>
+          <div className="mut">About this agency</div>
+          <div style={{ marginTop: '4px', lineHeight: 1.5 }}>{agency.description}</div>
         </div>
-        <button type="button" className="btn ghost sm" style={{ marginTop: '8px' }} onClick={() => setFull((v) => !v)}>
-          {full ? 'Hide full details' : 'View full details'}
-        </button>
-        {full && (
-          <div style={{ marginTop: '10px' }}>
-            <div className="mut">Location</div>
-            <div>{agency.address}, {agency.city}, {agency.state}, {agency.country}</div>
-            <div className="mut" style={{ marginTop: '8px' }}>Telephone</div>
-            <div>{agency.phone}</div>
-            <div className="mut" style={{ marginTop: '8px' }}>WhatsApp</div>
-            <div>{agency.whatsapp}</div>
-            <div className="mut" style={{ marginTop: '8px' }}>Branches</div>
-            <div>Main branch · {agency.lat.toFixed(5)}, {agency.lng.toFixed(5)}</div>
-            {agency.branches.map((b, i) => (
-              <div key={i}>{b.label} · {b.lat.toFixed(5)}, {b.lng.toFixed(5)}</div>
-            ))}
+
+        <div className="card" style={{ marginTop: '8px' }}>
+          <div className="mut">Physical location</div>
+          <div style={{ marginTop: '4px' }}>{physicalLocation || `${agency.city}, ${agency.country}`}</div>
+          <div className="mut" style={{ marginTop: '8px' }}>Telephone</div>
+          <div style={{ marginTop: '2px' }}>📞 {agency.phone}</div>
+          <div className="mut" style={{ marginTop: '8px' }}>WhatsApp</div>
+          <div style={{ marginTop: '2px' }}>💬 {agency.whatsapp}</div>
+        </div>
+
+        <div className="card" style={{ marginTop: '8px' }}>
+          <div className="mut">Branches &amp; Map Locations</div>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '6px' }}>
+            <span>Main branch · {agency.lat.toFixed(5)}, {agency.lng.toFixed(5)}</span>
+            <a href={mapLink(agency.lat, agency.lng)} target="_blank" rel="noopener noreferrer" style={{ fontSize: '12px' }}>
+              Map ↗
+            </a>
           </div>
-        )}
+          {agency.branches.map((b, i) => (
+            <div key={i} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '4px' }}>
+              <span>{b.label} · {b.lat.toFixed(5)}, {b.lng.toFixed(5)}</span>
+              <a href={mapLink(b.lat, b.lng)} target="_blank" rel="noopener noreferrer" style={{ fontSize: '12px' }}>
+                Map ↗
+              </a>
+            </div>
+          ))}
+        </div>
+
+        <div style={{ display: 'grid', gridTemplateColumns: onChat ? '1fr 1fr 1fr' : '1fr 1fr', gap: '8px', marginTop: '12px' }}>
+          <a
+            className="btn sm"
+            href={safeTel}
+            style={{ textAlign: 'center', textDecoration: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', marginTop: 0 }}
+          >
+            📞 Call
+          </a>
+          <a
+            className="btn ghost sm"
+            href={safeWa}
+            target="_blank"
+            rel="noopener noreferrer"
+            style={{ textAlign: 'center', textDecoration: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', marginTop: 0 }}
+          >
+            💬 WhatsApp
+          </a>
+          {onChat && (
+            <button
+              type="button"
+              className="btn sm"
+              style={{ marginTop: 0, background: BLUE, color: '#fff' }}
+              onClick={() => onChat(agency)}
+            >
+              ✉️ Chat
+            </button>
+          )}
+        </div>
       </div>
     </div>
   );
@@ -376,10 +605,12 @@ export function AgencyCardModal({ agency, onClose }: { agency: AgencyPublic; onC
 export function AgencyList({
   agencies,
   onOpen,
+  onChat,
   onClose,
 }: {
   agencies: AgencyPublic[];
   onOpen: (id: number) => void;
+  onChat?: (agency: AgencyPublic) => void;
   onClose: () => void;
 }) {
   return (
@@ -409,9 +640,14 @@ export function AgencyList({
                 <span className="mut" style={{ display: 'block', marginTop: '2px' }}>📞 {a.phone}</span>
               </span>
             </button>
-            <div className="grid" style={{ marginTop: '8px' }}>
-              <a className="btn sm" href={telHref(a.phone)} style={{ textAlign: 'center', textDecoration: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>📞 Call</a>
-              <a className="btn ghost sm" href={waLink(a.whatsapp)} target="_blank" rel="noopener noreferrer" style={{ textAlign: 'center', textDecoration: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>💬 WhatsApp</a>
+            <div style={{ display: 'grid', gridTemplateColumns: onChat ? '1fr 1fr 1fr' : '1fr 1fr', gap: '8px', marginTop: '8px' }}>
+              <a className="btn sm" href={telHref(a.phone)} style={{ textAlign: 'center', textDecoration: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', marginTop: 0 }}>📞 Call</a>
+              <a className="btn ghost sm" href={waLink(a.whatsapp)} target="_blank" rel="noopener noreferrer" style={{ textAlign: 'center', textDecoration: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', marginTop: 0 }}>💬 WhatsApp</a>
+              {onChat && (
+                <button type="button" className="btn ghost sm" style={{ marginTop: 0 }} onClick={() => onChat(a)}>
+                  ✉️ Chat
+                </button>
+              )}
             </div>
           </div>
         ))}
@@ -432,6 +668,8 @@ export function AgencyOwnerPanel({
   subCost,
   apiFetch,
   historyKey,
+  inbox,
+  onReplyChat,
   onEdit,
   onWallet,
   onPost,
@@ -444,6 +682,8 @@ export function AgencyOwnerPanel({
   subCost: number;
   apiFetch: ApiFetch;
   historyKey: string;
+  inbox?: InboxThread[];
+  onReplyChat?: (thread: InboxThread) => void;
   onEdit: () => void;
   onWallet?: () => void;
   onPost?: () => void;
@@ -463,14 +703,12 @@ export function AgencyOwnerPanel({
     agency.approvalStatus === 'rejected'
       ? 'Registration rejected by admin'
       : agency.published
-        ? 'Advert is live on the Agency list and map (blue dot)'
+        ? 'Advert is live on the service provider list and map (blue pin)'
         : !subscribed
           ? `Subscription inactive — deposit & subscribe (KES ${subCost}) in Wallet`
           : !agency.posted
             ? 'Subscription active — click POST to go to the service provider list & map'
-            : agency.approvalStatus === 'pending'
-              ? 'Posted & subscribed — waiting for admin approval'
-              : 'Advert hidden';
+            : 'Advert hidden';
 
   return (
     <>
@@ -534,6 +772,25 @@ export function AgencyOwnerPanel({
           <div key={i}>{b.label} · {b.lat.toFixed(5)}, {b.lng.toFixed(5)}</div>
         ))}
       </div>
+      {inbox && onReplyChat && (
+        <>
+          <h1 style={{ marginTop: '14px', fontSize: '16px' }}>Incoming chats ({inbox.length})</h1>
+          {inbox.length === 0 && <div className="mut">No messages yet. Public users and service providers can chat you from the map pin or profile.</div>}
+          {inbox.map((t) => (
+            <div key={t.userId} className="row" style={{ borderBottom: '1px solid var(--line)' }}>
+              <div className="av">{t.userInitials}</div>
+              <div className="grow">
+                <b>{t.userName}</b>{' '}
+                <span className="mut">· {t.userRole === 'provider' ? 'Service Provider' : 'Public User'}</span>
+                <div className="mut">{t.lastSender === 'p' ? 'You: ' : ''}{t.lastMessage}</div>
+              </div>
+              <button type="button" className="chip on" onClick={() => onReplyChat(t)}>
+                Chat
+              </button>
+            </div>
+          ))}
+        </>
+      )}
       <h1 style={{ marginTop: '14px', fontSize: '16px' }}>Payment &amp; subscription history</h1>
       {history.length === 0 && <div className="mut">Nothing yet.</div>}
       {history.map((h) => (
