@@ -885,3 +885,61 @@ input:focus-visible {
   }
 }
 
+.ml-cluster {
+  border-radius: 50%;
+  background: #FE2C55;
+  color: #FFFFFF;
+  border: 2.5px solid #FFFFFF;
+  box-shadow: 0 0 0 5px rgba(254, 44, 85, 0.28), 0 4px 12px rgba(0, 0, 0, 0.48);
+  font: inherit;
+  font-weight: 800;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  padding: 0;
+  position: relative;
+  z-index: 4;
+  transition: transform 0.15s ease;
+}
+
+.ml-cluster:hover {
+  transform: scale(1.06);
+}
+
+.ml-cluster.sm {
+  width: 32px;
+  height: 32px;
+  font-size: 12px;
+}
+
+.ml-cluster.md {
+  width: 38px;
+  height: 38px;
+  font-size: 13px;
+}
+
+.ml-cluster.lg {
+  width: 44px;
+  height: 44px;
+  font-size: 14px;
+}
+
+.ml-star-badge {
+  position: absolute;
+  bottom: -9px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 1px 4px;
+  border-radius: 999px;
+  background: rgba(15, 17, 21, 0.92);
+  border: 1px solid currentColor;
+  font-size: 9px;
+  font-weight: 800;
+  line-height: 1.15;
+  white-space: nowrap;
+  pointer-events: none;
+  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.55);
+}

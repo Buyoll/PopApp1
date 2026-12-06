@@ -140,6 +140,7 @@ const providerPhotos = new Map(); // key = photoId (number)
 const alerts = [];
 const follows = new Set(); // `${userId}:${providerId}`
 const likes = new Set(); // `${userId}:${providerId}`
+const stars = new Map(); // `${fromAccountId}->${toAccountId}` -> { id, from_account_id, to_account_id, from_user_id, created_at }
 const blocksReports = [];
 const orders = new Map(); // key = orderId
 const messages = [];
@@ -167,6 +168,7 @@ let nextTransferId = 1;
 let nextBankingId = 1;
 let nextNotifId = 1;
 let nextMsgId = 1;
+let nextStarId = 1;
 
 function normalizeExternalShowUrl(raw) {
   if (typeof raw !== 'string') return '';
@@ -369,6 +371,7 @@ function seedInitialData() {
       earnings: p.earnings,
       jobsCount: p.jobs,
       rating: 4.9,
+      starCount: 0,
       status: 'active',
       blacklisted: false,
       createdAt: now,
@@ -486,6 +489,7 @@ function seedInitialData() {
       phone: sc.phone,
       wantedService: sc.wantedService,
       proposedPrice: sc.proposedPrice,
+      starCount: 0,
       lat: coords.lat,
       lng: coords.lng,
       createdAt: now,
@@ -573,7 +577,7 @@ function serializeAgencyDetails(row) {
 }
 
 function serializeAgencyPublic(row) {
-  return { id: row.id, name: row.name, ...serializeAgencyDetails(row) };
+  return { id: row.id, name: row.name, starCount: Number(row.starCount || 0), ...serializeAgencyDetails(row) };
 }
 
 function getProviderPhotos(providerId) {
@@ -662,6 +666,7 @@ function serializeProvider(row, includePrivatePhone = false, distanceOverride, v
     earnings: row.earnings,
     jobs: row.jobsCount,
     rating: row.rating,
+    starCount: Number(row.starCount || 0),
     status: row.status,
     blacklisted: Boolean(row.blacklisted),
     kind: row.kind || 'provider',
@@ -994,6 +999,11 @@ function computeNearbyFor(lat, lng, _requesterRole, excludeSocketId) {
 
     const dist = haversineMeters(lat, lng, entry.lat, entry.lng);
     if (dist <= 100) {
+      const targetRec = entry.providerId
+        ? providers.get(entry.providerId)
+        : entry.userId
+          ? users.get(entry.userId)
+          : null;
       nearby.push({
         id,
         userId: entry.userId || null,
@@ -1008,6 +1018,7 @@ function computeNearbyFor(lat, lng, _requesterRole, excludeSocketId) {
         phone: entry.revealPhone && entry.phone ? entry.phone : null,
         wantedService: entry.wantedService || '',
         proposedPrice: typeof entry.proposedPrice === 'number' ? entry.proposedPrice : null,
+        starCount: Number(targetRec?.starCount || 0),
       });
     }
   }
@@ -1210,6 +1221,7 @@ app.get('/api/map/participants', requireAuth, (req, res) => {
       lat: u.mapLat,
       lng: u.mapLng,
       online: onlineUsers.has(u.id),
+      starCount: Number(u.starCount || 0),
     });
   }
   for (const p of providers.values()) {
@@ -1227,6 +1239,7 @@ app.get('/api/map/participants', requireAuth, (req, res) => {
       lat: coarse(lat),
       lng: coarse(lng),
       online: p.userId ? onlineUsers.has(p.userId) : false,
+      starCount: Number(p.starCount || 0),
     });
   }
 
@@ -1482,6 +1495,7 @@ app.post('/api/auth/register', (req, res) => {
     wantedService: '',
     proposedPrice: null,
     newcomerAlertSent: role === 'provider',
+    starCount: 0,
     lat: coords.lat,
     lng: coords.lng,
     ...(chosenRole === 'public' ? { mapLat: coarse(coords.lat), mapLng: coarse(coords.lng), mapSavedAt: Date.now() } : {}),
@@ -1605,6 +1619,7 @@ app.post('/api/auth/guest', (req, res) => {
     phone: '',
     wantedService: '',
     proposedPrice: null,
+    starCount: 0,
     lat: NAIROBI_CENTER.lat,
     lng: NAIROBI_CENTER.lng,
     createdAt: Date.now(),
@@ -2113,6 +2128,7 @@ app.get('/api/bootstrap', (req, res) => {
         phone: c.revealPhone && c.phone ? c.phone : null,
         wantedService: String(c.wantedService || ''),
         proposedPrice: typeof c.proposedPrice === 'number' && c.proposedPrice > 0 ? c.proposedPrice : null,
+        starCount: Number(c.starCount || 0),
       };
     })
     .filter((c) => !userLocationOn || c.distanceM <= 100 || c.id.startsWith('pub-seed-'))
@@ -2201,11 +2217,14 @@ app.get('/api/bootstrap', (req, res) => {
       phone: String(userRow?.phone || ''),
       wantedService: String(userRow?.wantedService || ''),
       proposedPrice: typeof userRow?.proposedPrice === 'number' ? userRow.proposedPrice : null,
+      starCount: Number((myProviderRow ? myProviderRow.starCount : userRow?.starCount) || 0),
+      accountKey: myProviderRow ? `p:${myProviderRow.id}` : `u:${session.userId}`,
       lat: userLat,
       lng: userLng,
     },
     followedIds,
     likedIds,
+    starredAccountIds: getStarredIdsForViewer(session.userId),
     activity,
     incomingOffers,
     nearbyCustomers,
@@ -2285,6 +2304,176 @@ app.post('/api/providers/:id/like', requireAuth, (req, res) => {
 
   broadcast('provider:updated', serializeProvider(p));
   res.json({ liked, likes: p.likesCount });
+});
+
+function getViewerAccountKey(viewerUserId) {
+  const myProv = findProviderByUserId(viewerUserId);
+  return myProv ? `p:${myProv.id}` : `u:${viewerUserId}`;
+}
+
+function resolveStarTarget(rawAccountId) {
+  const raw = typeof rawAccountId === 'string' ? rawAccountId.trim() : '';
+  if (!raw) return null;
+  if (raw.startsWith('p:') || raw.startsWith('provider:') || raw.startsWith('agency:')) {
+    const numId = Number(raw.split(':').slice(1).join(':'));
+    if (!Number.isInteger(numId)) return null;
+    const prov = providers.get(numId);
+    if (!prov) return null;
+    return { canonicalId: `p:${prov.id}`, kind: 'provider', record: prov, ownerUserId: prov.userId || null };
+  }
+  if (raw.startsWith('u:') || raw.startsWith('user:')) {
+    const uid = raw.split(':').slice(1).join(':');
+    const usr = users.get(uid);
+    if (!usr) return null;
+    const linkedProv = findProviderByUserId(uid);
+    if (linkedProv) {
+      return { canonicalId: `p:${linkedProv.id}`, kind: 'provider', record: linkedProv, ownerUserId: uid };
+    }
+    return { canonicalId: `u:${usr.id}`, kind: 'user', record: usr, ownerUserId: usr.id };
+  }
+  return null;
+}
+
+function isSelfStarTarget(viewerUserId, target) {
+  if (!target) return false;
+  if (target.ownerUserId && target.ownerUserId === viewerUserId) return true;
+  return target.canonicalId === `u:${viewerUserId}`;
+}
+
+function getStarredIdsForViewer(viewerUserId) {
+  const fromKey = getViewerAccountKey(viewerUserId);
+  const out = [];
+  for (const s of stars.values()) {
+    if (s.from_account_id === fromKey || s.from_user_id === viewerUserId) {
+      out.push(s.to_account_id);
+    }
+  }
+  return out;
+}
+
+function hasStarredAccount(viewerUserId, rawToAccountId) {
+  const target = resolveStarTarget(rawToAccountId);
+  if (!target) return false;
+  const fromKey = getViewerAccountKey(viewerUserId);
+  if (stars.has(`${fromKey}->${target.canonicalId}`)) return true;
+  for (const s of stars.values()) {
+    if (s.from_user_id === viewerUserId && s.to_account_id === target.canonicalId) return true;
+  }
+  return false;
+}
+
+function getStarCountForAccount(rawAccountId) {
+  const target = resolveStarTarget(rawAccountId);
+  if (!target) return 0;
+  return Number(target.record.starCount || 0);
+}
+
+app.get('/api/stars/status', requireAuth, (req, res) => {
+  const toAccountId = typeof req.query?.toAccountId === 'string' ? req.query.toAccountId : '';
+  const target = resolveStarTarget(toAccountId);
+  if (!target) {
+    res.status(404).json({ error: 'Account not found' });
+    return;
+  }
+  res.json({
+    toAccountId: target.canonicalId,
+    hasStarred: hasStarredAccount(req.session.userId, target.canonicalId),
+    starCount: getStarCountForAccount(target.canonicalId),
+  });
+});
+
+app.get('/api/stars/count/:accountId', requireAuth, (req, res) => {
+  const target = resolveStarTarget(req.params.accountId);
+  if (!target) {
+    res.status(404).json({ error: 'Account not found' });
+    return;
+  }
+  res.json({
+    toAccountId: target.canonicalId,
+    starCount: getStarCountForAccount(target.canonicalId),
+  });
+});
+
+app.post('/api/stars', requireAuth, (req, res) => {
+  const viewerUserId = req.session.userId;
+  const target = resolveStarTarget(req.body?.toAccountId);
+  if (!target) {
+    res.status(404).json({ error: 'Account not found' });
+    return;
+  }
+  if (isSelfStarTarget(viewerUserId, target)) {
+    res.status(400).json({ error: 'You cannot star your own account' });
+    return;
+  }
+  const fromKey = getViewerAccountKey(viewerUserId);
+  if (hasStarredAccount(viewerUserId, target.canonicalId)) {
+    res.status(409).json({
+      error: 'Already starred',
+      toAccountId: target.canonicalId,
+      starred: true,
+      starCount: Number(target.record.starCount || 0),
+    });
+    return;
+  }
+  const storeKey = `${fromKey}->${target.canonicalId}`;
+  stars.set(storeKey, {
+    id: nextStarId++,
+    from_account_id: fromKey,
+    from_user_id: viewerUserId,
+    to_account_id: target.canonicalId,
+    created_at: Date.now(),
+  });
+  target.record.starCount = Math.max(0, Number(target.record.starCount || 0) + 1);
+  if (target.kind === 'provider' && target.ownerUserId) {
+    const ownerUser = users.get(target.ownerUserId);
+    if (ownerUser) ownerUser.starCount = target.record.starCount;
+  }
+  broadcast('star:updated', {
+    toAccountId: target.canonicalId,
+    starCount: target.record.starCount,
+  });
+  res.status(201).json({
+    ok: true,
+    starred: true,
+    toAccountId: target.canonicalId,
+    starCount: target.record.starCount,
+  });
+});
+
+app.delete('/api/stars/:toAccountId', requireAuth, (req, res) => {
+  const viewerUserId = req.session.userId;
+  const target = resolveStarTarget(req.params.toAccountId);
+  if (!target) {
+    res.status(404).json({ error: 'Account not found' });
+    return;
+  }
+  let removed = false;
+  for (const [k, s] of stars.entries()) {
+    if (
+      (s.from_account_id === getViewerAccountKey(viewerUserId) || s.from_user_id === viewerUserId) &&
+      s.to_account_id === target.canonicalId
+    ) {
+      stars.delete(k);
+      removed = true;
+    }
+  }
+  if (removed) {
+    target.record.starCount = Math.max(0, Number(target.record.starCount || 0) - 1);
+    if (target.kind === 'provider' && target.ownerUserId) {
+      const ownerUser = users.get(target.ownerUserId);
+      if (ownerUser) ownerUser.starCount = target.record.starCount;
+    }
+    broadcast('star:updated', {
+      toAccountId: target.canonicalId,
+      starCount: target.record.starCount,
+    });
+  }
+  res.json({
+    ok: true,
+    starred: false,
+    toAccountId: target.canonicalId,
+    starCount: Number(target.record.starCount || 0),
+  });
 });
 
 app.post('/api/providers/:id/flag', requireAuth, (req, res) => {
@@ -2511,6 +2700,7 @@ app.post('/api/providers/profile', (req, res) => {
       earnings: 0,
       jobsCount: 0,
       rating: 5.0,
+      starCount: Number(userRow?.starCount || 0),
       status: 'active',
       blacklisted: false,
       createdAt: Date.now(),
@@ -3876,6 +4066,7 @@ app.post('/api/agencies/register', requireAuth, (req, res) => {
     earnings: 0,
     jobsCount: 0,
     rating: 5.0,
+    starCount: Number(userRow?.starCount || 0),
     status: 'active',
     blacklisted: false,
     approvalStatus: 'pending',

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { StarButton, StarSummaryBadge } from './stars';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -29,6 +30,7 @@ export interface AgencyDetails {
 export interface AgencyPublic extends AgencyDetails {
   id: number;
   name: string;
+  starCount?: number;
 }
 
 export interface AgencyAdminItem extends AgencyPublic {
@@ -326,11 +328,17 @@ export function AgencyForm({
 // ---------------------------------------------------------------------------
 export function AgencyCardModal({
   agency,
+  starred,
+  isSelf,
+  onToggleStar,
   onClose,
   onChat,
   onVisitProfile,
 }: {
   agency: AgencyPublic;
+  starred?: boolean;
+  isSelf?: boolean;
+  onToggleStar?: (agency: AgencyPublic) => void;
   onClose: () => void;
   onChat?: (agency: AgencyPublic) => void;
   onVisitProfile?: (agency: AgencyPublic) => void;
@@ -353,9 +361,21 @@ export function AgencyCardModal({
     >
       <div className="pop-modal" style={{ maxHeight: '90vh', overflowY: 'auto' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
-          <span className="badge-tag" style={{ background: BLUE, color: '#fff', border: '1px solid #fff' }}>
-            ● Agency
-          </span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <span className="badge-tag" style={{ background: BLUE, color: '#fff', border: '1px solid #fff' }}>
+              ● Agency
+            </span>
+            {onToggleStar ? (
+              <StarButton
+                count={agency.starCount || 0}
+                starred={Boolean(starred)}
+                disabled={isSelf}
+                onClick={() => onToggleStar(agency)}
+              />
+            ) : (
+              <StarSummaryBadge count={agency.starCount || 0} />
+            )}
+          </div>
           <button
             type="button"
             className="chip"
@@ -462,11 +482,17 @@ export function AgencyCardModal({
 // ---------------------------------------------------------------------------
 export function AgencyProfileModal({
   agency,
+  starred,
+  isSelf,
+  onToggleStar,
   onClose,
   onBack,
   onChat,
 }: {
   agency: AgencyPublic;
+  starred?: boolean;
+  isSelf?: boolean;
+  onToggleStar?: (agency: AgencyPublic) => void;
   onClose: () => void;
   onBack?: () => void;
   onChat?: (agency: AgencyPublic) => void;
@@ -488,7 +514,7 @@ export function AgencyProfileModal({
     >
       <div className="pop-modal" style={{ maxHeight: '92vh', overflowY: 'auto' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
             {onBack && (
               <button
                 type="button"
@@ -502,6 +528,16 @@ export function AgencyProfileModal({
             <span className="badge-tag" style={{ background: BLUE, color: '#fff', border: '1px solid #fff' }}>
               ● Agency Profile
             </span>
+            {onToggleStar ? (
+              <StarButton
+                count={agency.starCount || 0}
+                starred={Boolean(starred)}
+                disabled={isSelf}
+                onClick={() => onToggleStar(agency)}
+              />
+            ) : (
+              <StarSummaryBadge count={agency.starCount || 0} />
+            )}
           </div>
           <button
             type="button"
@@ -662,6 +698,7 @@ export function AgencyList({
 export function AgencyOwnerPanel({
   agency,
   name,
+  starCount,
   balance,
   subscribed,
   daysLeft,
@@ -676,6 +713,7 @@ export function AgencyOwnerPanel({
 }: {
   agency: AgencyDetails;
   name: string;
+  starCount?: number;
   balance: number;
   subscribed: boolean;
   daysLeft: number;
@@ -717,7 +755,10 @@ export function AgencyOwnerPanel({
           <h1>{name}</h1>
           <div className="mut">Agency dashboard</div>
         </div>
-        <span className="badge-tag" style={{ background: BLUE, color: '#fff', border: '1px solid #fff' }}>● Agency</span>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+          <StarSummaryBadge count={starCount ?? 0} />
+          <span className="badge-tag" style={{ background: BLUE, color: '#fff', border: '1px solid #fff' }}>● Agency</span>
+        </div>
       </div>
       <div className="card" style={{ marginTop: '8px' }}>
         <div className="mut">Status</div>

@@ -22,6 +22,13 @@ import {
   type AgencyPublic,
   type InboxThread,
 } from './AgencyUI';
+import {
+  StarButton,
+  StarSummaryBadge,
+  formatStarCount,
+  providerAccountKey,
+  publicAccountKey,
+} from './stars';
 
 type Role = 'public' | 'provider' | 'admin';
 type PublicStage = 'home' | 'profile' | 'order' | 'search' | 'arrive' | 'serve' | 'done';
@@ -85,6 +92,7 @@ interface Provider {
   earnings: number;
   jobs: number;
   rating: number;
+  starCount?: number;
   status: string;
   blacklisted?: boolean;
 }
@@ -292,6 +300,8 @@ interface UserSession {
   phone?: string;
   wantedService?: string;
   proposedPrice?: number | null;
+  starCount?: number;
+  accountKey?: string;
   lat?: number;
   lng?: number;
 }
@@ -394,6 +404,7 @@ export default function App() {
   const [alerts, setAlerts] = useState<AlertItem[]>([]);
   const [followedIds, setFollowedIds] = useState<number[]>([]);
   const [likedIds, setLikedIds] = useState<number[]>([]);
+  const [starredAccountIds, setStarredAccountIds] = useState<string[]>([]);
   const [activity, setActivity] = useState<ActivityItem[]>([]);
   const [incomingOffers, setIncomingOffers] = useState<OfferItem[]>([]);
   const [recentChats, setRecentChats] = useState<RecentChatItem[]>([]);
@@ -674,6 +685,7 @@ export default function App() {
           user: UserSession | null;
           followedIds?: number[];
           likedIds?: number[];
+          starredAccountIds?: string[];
           activity?: ActivityItem[];
           incomingOffers?: OfferItem[];
           recentChats?: RecentChatItem[];
@@ -704,6 +716,7 @@ export default function App() {
           }
           setFollowedIds(data.followedIds || []);
           setLikedIds(data.likedIds || []);
+          setStarredAccountIds(data.starredAccountIds || []);
           setActivity(data.activity || []);
           setIncomingOffers(data.incomingOffers || []);
           setRecentChats(data.recentChats || []);
@@ -805,6 +818,35 @@ export default function App() {
         }
         if (msg.type === 'map:changed') {
           setMapTick((t) => t + 1);
+          return;
+        }
+        if (msg.type === 'star:updated') {
+          const payload = msg.data as { toAccountId: string; starCount: number };
+          const { toAccountId, starCount } = payload;
+          if (toAccountId.startsWith('p:')) {
+            const pid = Number(toAccountId.slice(2));
+            setProviders((prev) => prev.map((p) => (p.id === pid ? { ...p, starCount } : p)));
+            setAgencies((prev) => prev.map((a) => (a.id === pid ? { ...a, starCount } : a)));
+            setGlobalPins((prev) =>
+              prev.map((gp) => (gp.kind === 'provider' && Number(gp.id) === pid ? { ...gp, starCount } : gp))
+            );
+            setNearbyUsers((prev) =>
+              prev.map((nu) => (nu.providerId === pid ? { ...nu, starCount } : nu))
+            );
+            setMyProviderProfile((prev) => (prev && prev.id === pid ? { ...prev, starCount } : prev));
+            setPinModalFallbackProvider((prev) => (prev && prev.id === pid ? { ...prev, starCount } : prev));
+          } else if (toAccountId.startsWith('u:')) {
+            const uid = toAccountId.slice(2);
+            setNearbyCustomers((prev) => prev.map((c) => (c.id === uid ? { ...c, starCount } : c)));
+            setGlobalPins((prev) =>
+              prev.map((gp) => (gp.kind === 'public' && String(gp.id) === uid ? { ...gp, starCount } : gp))
+            );
+            setNearbyUsers((prev) =>
+              prev.map((nu) => (nu.userId === uid ? { ...nu, starCount } : nu))
+            );
+            setPinModalCustomer((prev) => (prev && prev.id === uid ? { ...prev, starCount } : prev));
+          }
+          setUser((prev) => (prev && prev.accountKey === toAccountId ? { ...prev, starCount } : prev));
           return;
         }
         if (msg.type === 'provider:moved') {
@@ -1492,6 +1534,93 @@ export default function App() {
       await refreshBootstrap();
     } catch (err) {
       toast(err instanceof Error ? err.message : 'Could not update like');
+    }
+  };
+
+  const applyStarCountDelta = useCallback((toAccountId: string, deltaOrExact: { delta?: number; exact?: number }) => {
+    const calc = (cur?: number) =>
+      deltaOrExact.exact !== undefined
+        ? Math.max(0, deltaOrExact.exact)
+        : Math.max(0, Number(cur || 0) + (deltaOrExact.delta || 0));
+
+    if (toAccountId.startsWith('p:')) {
+      const pid = Number(toAccountId.slice(2));
+      setProviders((prev) => prev.map((p) => (p.id === pid ? { ...p, starCount: calc(p.starCount) } : p)));
+      setAgencies((prev) => prev.map((a) => (a.id === pid ? { ...a, starCount: calc(a.starCount) } : a)));
+      setGlobalPins((prev) =>
+        prev.map((gp) =>
+          gp.kind === 'provider' && Number(gp.id) === pid ? { ...gp, starCount: calc(gp.starCount) } : gp
+        )
+      );
+      setNearbyUsers((prev) =>
+        prev.map((nu) => (nu.providerId === pid ? { ...nu, starCount: calc(nu.starCount) } : nu))
+      );
+      setPinModalFallbackProvider((prev) =>
+        prev && prev.id === pid ? { ...prev, starCount: calc(prev.starCount) } : prev
+      );
+    } else if (toAccountId.startsWith('u:')) {
+      const uid = toAccountId.slice(2);
+      setNearbyCustomers((prev) =>
+        prev.map((c) => (c.id === uid ? { ...c, starCount: calc(c.starCount) } : c))
+      );
+      setGlobalPins((prev) =>
+        prev.map((gp) =>
+          gp.kind === 'public' && String(gp.id) === uid ? { ...gp, starCount: calc(gp.starCount) } : gp
+        )
+      );
+      setNearbyUsers((prev) =>
+        prev.map((nu) => (nu.userId === uid ? { ...nu, starCount: calc(nu.starCount) } : nu))
+      );
+      setPinModalCustomer((prev) =>
+        prev && prev.id === uid ? { ...prev, starCount: calc(prev.starCount) } : prev
+      );
+    }
+  }, []);
+
+  const handleToggleStar = async (toAccountId: string) => {
+    if (!user) {
+      toast('Sign in to star accounts');
+      return;
+    }
+    if (user.accountKey === toAccountId || toAccountId === publicAccountKey(user.id)) {
+      toast('You cannot star your own account');
+      return;
+    }
+    const currentlyStarred = starredAccountIds.includes(toAccountId);
+    const nextStarred = !currentlyStarred;
+
+    // Optimistic update
+    setStarredAccountIds((prev) =>
+      nextStarred ? (prev.includes(toAccountId) ? prev : [...prev, toAccountId]) : prev.filter((id) => id !== toAccountId)
+    );
+    applyStarCountDelta(toAccountId, { delta: nextStarred ? 1 : -1 });
+
+    try {
+      const res = nextStarred
+        ? await apiFetch<{ starred: boolean; toAccountId: string; starCount: number }>('/api/stars', {
+            method: 'POST',
+            body: JSON.stringify({ toAccountId }),
+          })
+        : await apiFetch<{ starred: boolean; toAccountId: string; starCount: number }>(
+            `/api/stars/${encodeURIComponent(toAccountId)}`,
+            { method: 'DELETE' }
+          );
+
+      setStarredAccountIds((prev) =>
+        res.starred
+          ? prev.includes(res.toAccountId)
+            ? prev
+            : [...prev, res.toAccountId]
+          : prev.filter((id) => id !== res.toAccountId)
+      );
+      applyStarCountDelta(res.toAccountId, { exact: res.starCount });
+    } catch (err) {
+      // Roll back optimistic state on error
+      setStarredAccountIds((prev) =>
+        currentlyStarred ? (prev.includes(toAccountId) ? prev : [...prev, toAccountId]) : prev.filter((id) => id !== toAccountId)
+      );
+      applyStarCountDelta(toAccountId, { delta: nextStarred ? -1 : 1 });
+      toast(err instanceof Error ? err.message : 'Could not update star');
     }
   };
 
@@ -2459,6 +2588,7 @@ export default function App() {
       <AgencyOwnerPanel
         agency={myProviderProfile.agency}
         name={myProviderProfile.n}
+        starCount={myProviderProfile.starCount ?? 0}
         balance={providerDash.balance ?? 0}
         subscribed={providerDash.subscribed}
         daysLeft={providerDash.daysLeft ?? 0}
@@ -2508,7 +2638,7 @@ export default function App() {
                 pin.kind === 'provider'
                   ? `Service provider${pin.trade ? ` (${pin.trade})` : ''}`
                   : 'User'
-              }${pin.online ? '' : ' · offline'}`
+              }${pin.starCount ? ` · ★ ${formatStarCount(pin.starCount)}` : ''}${pin.online ? '' : ' · offline'}`
             )
           }
           agencies={agencies}
@@ -2565,6 +2695,7 @@ export default function App() {
                 typeof user.proposedPrice === 'number'
                   ? user.proposedPrice
                   : Number(publicProposedPriceDraft) || null,
+              starCount: Number(user.starCount || 0),
             });
             setPinModalProviderId(null);
             setPinModalFallbackProvider(null);
@@ -2600,6 +2731,7 @@ export default function App() {
                   phone: dotUser.revealPhone && dotUser.phone ? dotUser.phone : null,
                   wantedService: dotUser.wantedService || '',
                   proposedPrice: typeof dotUser.proposedPrice === 'number' ? dotUser.proposedPrice : null,
+                  starCount: Number(dotUser.starCount || 0),
                 });
               }
               setPinModalProviderId(null);
@@ -2644,6 +2776,7 @@ export default function App() {
                 city: 'Nearby',
                 f: 0,
                 l: 0,
+                starCount: Number(dotUser.starCount || 0),
                 ph: '',
                 sv: [['On-demand service', 500]],
                 location: 'Nearby',
@@ -3399,7 +3532,10 @@ export default function App() {
           <>
             <div className="row" style={{ border: 0, padding: 0 }}>
               <div className="grow">
-                <h1>Nearby</h1>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                  <h1 style={{ margin: 0 }}>Nearby</h1>
+                  <StarSummaryBadge count={user.starCount ?? 0} />
+                </div>
                 <div className="mut">Service providers within 100 m</div>
               </div>
               <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
@@ -3773,6 +3909,14 @@ export default function App() {
               <div style={{ textAlign: 'center' }}>
                 <div className="av big">{currentProvider.i}</div>
                 <h1>{currentProvider.n}</h1>
+                <div style={{ display: 'flex', justifyContent: 'center', margin: '6px 0' }}>
+                  <StarButton
+                    count={currentProvider.starCount ?? 0}
+                    starred={starredAccountIds.includes(providerAccountKey(currentProvider.id))}
+                    disabled={Boolean(myProviderProfile && myProviderProfile.id === currentProvider.id)}
+                    onClick={() => handleToggleStar(providerAccountKey(currentProvider.id))}
+                  />
+                </div>
                 <div className="mut">
                   {currentProvider.t} · {currentProvider.d} m away ·{' '}
                   {!currentProvider.subscribed
@@ -4541,12 +4685,15 @@ export default function App() {
                       )}
                     </div>
                   )}
-                  <button
-                    className={`chip${providerDash.live ? ' on' : ''}`}
-                    onClick={handleToggleLive}
-                  >
-                    {providerDash.live ? '● Live' : '○ Offline'}
-                  </button>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                    <StarSummaryBadge count={myProviderProfile.starCount ?? 0} />
+                    <button
+                      className={`chip${providerDash.live ? ' on' : ''}`}
+                      onClick={handleToggleLive}
+                    >
+                      {providerDash.live ? '● Live' : '○ Offline'}
+                    </button>
+                  </div>
                   <div style={{ display: 'flex', gap: '6px' }}>
                     <button
                       className={`chip${user.invisible ? ' on' : ''}`}
@@ -5657,6 +5804,9 @@ export default function App() {
       {agencyViewId !== null && agencies.find((a) => a.id === agencyViewId) && (
         <AgencyCardModal
           agency={agencies.find((a) => a.id === agencyViewId)!}
+          starred={starredAccountIds.includes(providerAccountKey(agencyViewId))}
+          isSelf={myProviderProfile?.id === agencyViewId}
+          onToggleStar={(a) => handleToggleStar(providerAccountKey(a.id))}
           onClose={() => setAgencyViewId(null)}
           onChat={(a) => handleOpenAgencyChat(a)}
           onVisitProfile={(a) => {
@@ -5668,6 +5818,9 @@ export default function App() {
       {agencyProfileId !== null && agencies.find((a) => a.id === agencyProfileId) && (
         <AgencyProfileModal
           agency={agencies.find((a) => a.id === agencyProfileId)!}
+          starred={starredAccountIds.includes(providerAccountKey(agencyProfileId))}
+          isSelf={myProviderProfile?.id === agencyProfileId}
+          onToggleStar={(a) => handleToggleStar(providerAccountKey(a.id))}
           onBack={() => {
             const id = agencyProfileId;
             setAgencyProfileId(null);
@@ -5720,12 +5873,22 @@ export default function App() {
         >
           <div className="pop-modal">
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
-              <span
-                className="badge-tag"
-                style={{ background: '#FE2C55', color: '#FFFFFF', border: '1px solid #FFFFFF' }}
-              >
-                ● Service Provider
-              </span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <span
+                  className="badge-tag"
+                  style={{ background: '#FE2C55', color: '#FFFFFF', border: '1px solid #FFFFFF' }}
+                >
+                  ● Service Provider
+                </span>
+                {pinModalProvider.id > 0 && (
+                  <StarButton
+                    count={pinModalProvider.starCount ?? 0}
+                    starred={starredAccountIds.includes(providerAccountKey(pinModalProvider.id))}
+                    disabled={Boolean(myProviderProfile && myProviderProfile.id === pinModalProvider.id)}
+                    onClick={() => handleToggleStar(providerAccountKey(pinModalProvider.id))}
+                  />
+                )}
+              </div>
               <button
                 type="button"
                 className="chip"
@@ -5871,12 +6034,20 @@ export default function App() {
         >
           <div className="pop-modal">
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
-              <span
-                className="badge-tag"
-                style={{ background: '#FACC15', color: '#010101', border: '1px solid #FFFFFF' }}
-              >
-                ● Public User
-              </span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <span
+                  className="badge-tag"
+                  style={{ background: '#FACC15', color: '#010101', border: '1px solid #FFFFFF' }}
+                >
+                  ● Public User
+                </span>
+                <StarButton
+                  count={pinModalCustomer.starCount ?? 0}
+                  starred={starredAccountIds.includes(publicAccountKey(pinModalCustomer.id))}
+                  disabled={pinModalCustomer.id === user?.id}
+                  onClick={() => handleToggleStar(publicAccountKey(pinModalCustomer.id))}
+                />
+              </div>
               <button
                 type="button"
                 className="chip"

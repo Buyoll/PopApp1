@@ -1,6 +1,8 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
+import Supercluster from 'supercluster';
+import { formatStarCount, getStarTier } from '../stars';
 
 maplibregl.setWorkerUrl('/maplibre-gl-worker.mjs');
 
@@ -16,6 +18,7 @@ export interface GlobalPin {
   lat: number;
   lng: number;
   online: boolean;
+  starCount?: number;
 }
 
 export interface MapAgency {
@@ -24,6 +27,7 @@ export interface MapAgency {
   lat: number;
   lng: number;
   branches: { label: string; lat: number; lng: number }[];
+  starCount?: number;
 }
 
 export interface MapProvider {
@@ -40,6 +44,7 @@ export interface MapProvider {
   posted?: boolean;
   city?: string;
   citiesEstates?: string[];
+  starCount?: number;
 }
 
 export interface MapCustomer {
@@ -53,6 +58,7 @@ export interface MapCustomer {
   phone?: string | null;
   wantedService?: string;
   proposedPrice?: number | null;
+  starCount?: number;
 }
 
 export interface MapRequest {
@@ -85,6 +91,7 @@ export interface NearbySocketUser {
   phone?: string | null;
   wantedService?: string;
   proposedPrice?: number | null;
+  starCount?: number;
 }
 
 interface LyftMapProps {
@@ -119,6 +126,73 @@ interface LyftMapProps {
   routeCoords: [number, number][];
   routeVisible: boolean;
   etaText: string;
+}
+
+type UnifiedPin =
+  | {
+      pinKey: string;
+      kind: 'provider';
+      lat: number;
+      lng: number;
+      provider: MapProvider;
+      index: number;
+      selected: boolean;
+      etaMin: number;
+      starCount: number;
+    }
+  | {
+      pinKey: string;
+      kind: 'customer';
+      lat: number;
+      lng: number;
+      customer: MapCustomer;
+      selected: boolean;
+      starCount: number;
+    }
+  | {
+      pinKey: string;
+      kind: 'nearby';
+      lat: number;
+      lng: number;
+      user: NearbySocketUser;
+      starCount: number;
+    }
+  | {
+      pinKey: string;
+      kind: 'agency';
+      lat: number;
+      lng: number;
+      agencyId: number;
+      label: string;
+      starCount: number;
+    }
+  | {
+      pinKey: string;
+      kind: 'global';
+      lat: number;
+      lng: number;
+      globalPin: GlobalPin;
+      starCount: number;
+    }
+  | {
+      pinKey: string;
+      kind: 'req';
+      lat: number;
+      lng: number;
+      req: MapRequest;
+      starCount: number;
+    };
+
+interface PinPointProps {
+  pinKey: string;
+}
+
+interface SpiderfyState {
+  key: string;
+  centerLat: number;
+  centerLng: number;
+  zoom: number;
+  pinKeys: string[];
 }
 
 function supportsWebGL2(): boolean {
@@ -179,6 +253,79 @@ function buildCircleGeoJson(lat: number, lng: number, radiusMeters: number) {
   };
 }
 
+function coordGroupKey(lat: number, lng: number): string {
+  return `${lat.toFixed(5)},${lng.toFixed(5)}`;
+}
+
+function allPointsCoLocated(pts: { lat: number; lng: number }[]): boolean {
+  if (pts.length <= 1) return false;
+  const first = pts[0];
+  return pts.every((p) => Math.abs(p.lat - first.lat) < 1e-5 && Math.abs(p.lng - first.lng) < 1e-5);
+}
+
+function computeSpiderOffsets(count: number): { dx: number; dy: number }[] {
+  const out: { dx: number; dy: number }[] = [];
+  if (count <= 8) {
+    const radius = Math.max(38, Math.min(54, 26 + count * 4));
+    for (let i = 0; i < count; i++) {
+      const angle = (2 * Math.PI * i) / count - Math.PI / 2;
+      out.push({ dx: Math.cos(angle) * radius, dy: Math.sin(angle) * radius });
+    }
+    return out;
+  }
+  let angle = -Math.PI / 2;
+  const stepPx = 36;
+  for (let i = 0; i < count; i++) {
+    const radius = 34 + i * 5.5;
+    out.push({ dx: Math.cos(angle) * radius, dy: Math.sin(angle) * radius });
+    angle += stepPx / radius;
+  }
+  return out;
+}
+
+function computeSpiderLngLat(
+  centerLat: number,
+  centerLng: number,
+  count: number,
+  zoom: number
+): { lat: number; lng: number; dx: number; dy: number }[] {
+  const ws = worldSizeAt(zoom);
+  const cx = lngToWorldX(centerLng, ws);
+  const cy = latToWorldY(centerLat, ws);
+  return computeSpiderOffsets(count).map(({ dx, dy }) => ({
+    dx,
+    dy,
+    lng: worldXToLng(cx + dx, ws),
+    lat: worldYToLat(Math.max(0, Math.min(ws, cy + dy)), ws),
+  }));
+}
+
+function clusterTierClass(count: number): 'sm' | 'md' | 'lg' {
+  if (count >= 50) return 'lg';
+  if (count >= 10) return 'md';
+  return 'sm';
+}
+
+function appendStarBadgeDom(parent: HTMLElement, starCount: number) {
+  if (!starCount || starCount <= 0) return;
+  const tier = getStarTier(starCount);
+  const badge = document.createElement('span');
+  badge.className = 'ml-star-badge';
+  badge.style.color = tier.color;
+  badge.textContent = `${tier.tier === 'diamond' ? '◆' : '★'} ${formatStarCount(starCount)}`;
+  parent.appendChild(badge);
+}
+
+function StarBadgeReact({ count }: { count: number }) {
+  if (!count || count <= 0) return null;
+  const tier = getStarTier(count);
+  return (
+    <span className="ml-star-badge" style={{ color: tier.color }}>
+      {tier.tier === 'diamond' ? '◆' : '★'} {formatStarCount(count)}
+    </span>
+  );
+}
+
 export function LyftMap({
   isSignedIn,
   activeRole,
@@ -218,13 +365,7 @@ export function LyftMap({
 
   const userMarkerRef = useRef<maplibregl.Marker | null>(null);
   const userElRef = useRef<HTMLDivElement | null>(null);
-  const nearbyMarkersRef = useRef<Map<string, maplibregl.Marker>>(new Map());
-  const providerMarkersRef = useRef<Map<number, { marker: maplibregl.Marker; el: HTMLButtonElement }>>(
-    new Map()
-  );
-  const staticMarkersRef = useRef<maplibregl.Marker[]>([]);
-  const agencyMarkersRef = useRef<maplibregl.Marker[]>([]);
-  const globalMarkersRef = useRef<maplibregl.Marker[]>([]);
+  const clusterMarkersRef = useRef<maplibregl.Marker[]>([]);
   const viewportCbRef = useRef(onViewportChange);
   viewportCbRef.current = onViewportChange;
   const liveMarkerObjRef = useRef<maplibregl.Marker | null>(null);
@@ -240,12 +381,329 @@ export function LyftMap({
   });
   const [fbZoom, setFbZoom] = useState<number>(16);
   const [fbSize, setFbSize] = useState<{ w: number; h: number }>({ w: 480, h: 420 });
-  const dragRef = useRef<{ x: number; y: number; startCenterX: number; startCenterY: number } | null>(null);
+  const dragRef = useRef<{
+    x: number;
+    y: number;
+    startCenterX: number;
+    startCenterY: number;
+    moved: boolean;
+  } | null>(null);
 
+  const [mlView, setMlView] = useState<{
+    zoom: number;
+    bounds: { w: number; s: number; e: number; n: number };
+  }>({
+    zoom: 16,
+    bounds: { w: 36.78, s: -1.33, e: 36.86, n: -1.25 },
+  });
+
+  const [spiderfy, setSpiderfy] = useState<SpiderfyState | null>(null);
   const [mapMoved, setMapMoved] = useState(false);
 
   const browseMap = stage === 'home' || stage === 'profile' || stage === 'order';
   const currentProvider = providers[selectedIndex] || providers[0];
+
+  // Unified list of visible pins (preserves exact existing visibility rules & handlers)
+  const unifiedPins = useMemo<UnifiedPin[]>(() => {
+    const list: UnifiedPin[] = [];
+    if (isSignedIn) {
+      const qLower = query.trim().toLowerCase();
+      providers.forEach((p, i) => {
+        const match =
+          !qLower ||
+          p.n.toLowerCase().includes(qLower) ||
+          p.t.toLowerCase().includes(qLower) ||
+          (p.city || '').toLowerCase().includes(qLower) ||
+          (p.citiesEstates || []).some((ce) => ce.toLowerCase().includes(qLower));
+        const visible =
+          activeRole === 'public' && tab === 'home' && !browseMap
+            ? i === selectedIndex && !(stage === 'arrive' && mode === 'outcall')
+            : match;
+        if (!visible) return;
+        list.push({
+          pinKey: `prov-${p.id}`,
+          kind: 'provider',
+          lat: p.lat,
+          lng: p.lng,
+          provider: p,
+          index: i,
+          selected: i === selectedIndex && browseMap && activeRole === 'public',
+          etaMin: Math.max(1, Math.round(p.d / 10)),
+          starCount: Number(p.starCount || 0),
+        });
+      });
+
+      nearbyCustomers.forEach((c) => {
+        list.push({
+          pinKey: `cust-${c.id}`,
+          kind: 'customer',
+          lat: c.lat,
+          lng: c.lng,
+          customer: c,
+          selected: selectedCustomerId === c.id,
+          starCount: Number(c.starCount || 0),
+        });
+      });
+
+      nearbyUsers.forEach((u) => {
+        list.push({
+          pinKey: `near-${u.id}`,
+          kind: 'nearby',
+          lat: u.lat,
+          lng: u.lng,
+          user: u,
+          starCount: Number(u.starCount || 0),
+        });
+      });
+
+      (agencies || []).forEach((a) => {
+        list.push({
+          pinKey: `ag-${a.id}-main`,
+          kind: 'agency',
+          lat: a.lat,
+          lng: a.lng,
+          agencyId: a.id,
+          label: a.name,
+          starCount: Number(a.starCount || 0),
+        });
+        a.branches.forEach((b, bi) => {
+          list.push({
+            pinKey: `ag-${a.id}-b-${bi}`,
+            kind: 'agency',
+            lat: b.lat,
+            lng: b.lng,
+            agencyId: a.id,
+            label: `${a.name} · ${b.label}`,
+            starCount: Number(a.starCount || 0),
+          });
+        });
+      });
+
+      const providerIdSet = new Set(providers.map((p) => String(p.id)));
+      const nearbyUserIdSet = new Set(nearbyUsers.map((u) => u.userId).filter(Boolean) as string[]);
+      (globalPins || []).forEach((pin) => {
+        if (pin.kind === 'provider' && providerIdSet.has(String(pin.id))) return;
+        if (pin.kind === 'public' && nearbyUserIdSet.has(String(pin.id))) return;
+        list.push({
+          pinKey: `glob-${pin.key}`,
+          kind: 'global',
+          lat: pin.lat,
+          lng: pin.lng,
+          globalPin: pin,
+          starCount: Number(pin.starCount || 0),
+        });
+      });
+    }
+
+    if (activeRole === 'provider' && tab === 'home' && locationOn && providerSubscribed) {
+      providerRequests.forEach((q, i) => {
+        const angle = i * 2.4 + 0.8;
+        const rLat = userLat + (Math.sin(angle) * 55) / 111320;
+        const rLng =
+          userLng + (Math.cos(angle) * 55) / (111320 * Math.cos((userLat * Math.PI) / 180));
+        list.push({
+          pinKey: `req-${q.id}`,
+          kind: 'req',
+          lat: rLat,
+          lng: rLng,
+          req: q,
+          starCount: 0,
+        });
+      });
+    }
+    return list;
+  }, [
+    isSignedIn,
+    providers,
+    query,
+    activeRole,
+    tab,
+    browseMap,
+    selectedIndex,
+    stage,
+    mode,
+    nearbyCustomers,
+    selectedCustomerId,
+    nearbyUsers,
+    agencies,
+    globalPins,
+    locationOn,
+    providerSubscribed,
+    providerRequests,
+    userLat,
+    userLng,
+  ]);
+
+  const pinByKey = useMemo(() => {
+    const map = new Map<string, UnifiedPin>();
+    for (const p of unifiedPins) map.set(p.pinKey, p);
+    return map;
+  }, [unifiedPins]);
+
+  // Supercluster index (radius ~55px, stops clustering past zoom 17 -> individual pins at >= 18)
+  const clusterIndex = useMemo(() => {
+    const sc = new Supercluster<PinPointProps>({
+      radius: 55,
+      maxZoom: 17,
+      minPoints: 2,
+    });
+    const features = unifiedPins.map((p) => ({
+      type: 'Feature' as const,
+      properties: { pinKey: p.pinKey },
+      geometry: {
+        type: 'Point' as const,
+        coordinates: [p.lng, p.lat] as [number, number],
+      },
+    }));
+    sc.load(features);
+    return sc;
+  }, [unifiedPins]);
+
+  const handlersRef = useRef({
+    onPickProvider,
+    onPickCustomer,
+    onPickNearbyDot,
+    onPickAgency,
+    onPickGlobalPin,
+  });
+  handlersRef.current = {
+    onPickProvider,
+    onPickCustomer,
+    onPickNearbyDot,
+    onPickAgency,
+    onPickGlobalPin,
+  };
+
+  const triggerPinClick = useCallback((item: UnifiedPin) => {
+    const h = handlersRef.current;
+    if (item.kind === 'provider') h.onPickProvider(item.index);
+    else if (item.kind === 'customer') h.onPickCustomer(item.customer);
+    else if (item.kind === 'nearby') h.onPickNearbyDot?.(item.user);
+    else if (item.kind === 'agency') h.onPickAgency?.(item.agencyId);
+    else if (item.kind === 'global') h.onPickGlobalPin?.(item.globalPin);
+  }, []);
+
+  // Collapse spiderfy if zoomed away
+  const activeZoom = fallbackMode ? fbZoom : mlView.zoom;
+  useEffect(() => {
+    if (spiderfy && Math.abs(activeZoom - spiderfy.zoom) > 0.25) {
+      setSpiderfy(null);
+    }
+  }, [activeZoom, spiderfy]);
+
+  // Compute rendered items: clusters, co-located groups, individual pins, and active spiderfy fan
+  const computedRender = useMemo(() => {
+    const zoom = fallbackMode ? fbZoom : mlView.zoom;
+    const zInt = Math.max(0, Math.min(18, Math.floor(zoom)));
+    let bounds = mlView.bounds;
+    if (fallbackMode) {
+      const ws = worldSizeAt(fbZoom);
+      const cx = lngToWorldX(fbCenter.lng, ws);
+      const cy = latToWorldY(fbCenter.lat, ws);
+      bounds = {
+        w: worldXToLng(cx - fbSize.w / 2, ws),
+        e: worldXToLng(cx + fbSize.w / 2, ws),
+        n: worldYToLat(Math.max(0, cy - fbSize.h / 2), ws),
+        s: worldYToLat(Math.min(ws, cy + fbSize.h / 2), ws),
+      };
+    }
+
+    const padLng = Math.max(0.01, (bounds.e - bounds.w) * 0.25);
+    const padLat = Math.max(0.01, (bounds.n - bounds.s) * 0.25);
+    const raw = clusterIndex.getClusters(
+      [
+        Math.max(-180, bounds.w - padLng),
+        Math.max(-85, bounds.s - padLat),
+        Math.min(180, bounds.e + padLng),
+        Math.min(85, bounds.n + padLat),
+      ],
+      zInt
+    );
+
+    const clusters: {
+      key: string;
+      clusterId?: number;
+      lat: number;
+      lng: number;
+      count: number;
+      leaves: UnifiedPin[];
+      canZoomExpand: boolean;
+    }[] = [];
+    const singles: UnifiedPin[] = [];
+    const colocateBuckets = new Map<string, UnifiedPin[]>();
+
+    for (const feat of raw) {
+      const [lng, lat] = feat.geometry.coordinates;
+      const props = feat.properties as {
+        cluster?: boolean;
+        cluster_id?: number;
+        point_count?: number;
+        pinKey?: string;
+      };
+      if (props.cluster && typeof props.cluster_id === 'number') {
+        const leaves = clusterIndex
+          .getLeaves(props.cluster_id, Infinity)
+          .map((lf) => pinByKey.get(lf.properties.pinKey))
+          .filter(Boolean) as UnifiedPin[];
+        const clusterKey = `cl-${props.cluster_id}`;
+        if (spiderfy && spiderfy.key === clusterKey) {
+          continue;
+        }
+        const coLocated = allPointsCoLocated(leaves);
+        const expZoom = clusterIndex.getClusterExpansionZoom(props.cluster_id);
+        clusters.push({
+          key: clusterKey,
+          clusterId: props.cluster_id,
+          lat,
+          lng,
+          count: props.point_count || leaves.length,
+          leaves,
+          canZoomExpand: !coLocated && expZoom <= 17 && zInt < 17,
+        });
+      } else if (props.pinKey) {
+        const item = pinByKey.get(props.pinKey);
+        if (!item) continue;
+        const gk = `grp-${coordGroupKey(item.lat, item.lng)}`;
+        const bucket = colocateBuckets.get(gk) || [];
+        bucket.push(item);
+        colocateBuckets.set(gk, bucket);
+      }
+    }
+
+    for (const [gk, items] of colocateBuckets.entries()) {
+      if (items.length === 1) {
+        singles.push(items[0]);
+      } else if (spiderfy && spiderfy.key === gk) {
+        continue;
+      } else {
+        clusters.push({
+          key: gk,
+          lat: items[0].lat,
+          lng: items[0].lng,
+          count: items.length,
+          leaves: items,
+          canZoomExpand: false,
+        });
+      }
+    }
+
+    let spiderItems: { item: UnifiedPin; lat: number; lng: number }[] = [];
+    if (spiderfy) {
+      const liveItems = spiderfy.pinKeys
+        .map((k) => pinByKey.get(k))
+        .filter(Boolean) as UnifiedPin[];
+      if (liveItems.length >= 2) {
+        const pts = computeSpiderLngLat(spiderfy.centerLat, spiderfy.centerLng, liveItems.length, zoom);
+        spiderItems = liveItems.map((item, idx) => ({
+          item,
+          lat: pts[idx].lat,
+          lng: pts[idx].lng,
+        }));
+      }
+    }
+
+    return { clusters, singles, spiderItems };
+  }, [fallbackMode, fbZoom, fbCenter, fbSize, mlView, clusterIndex, pinByKey, spiderfy]);
 
   // Initialize MapLibre when WebGL2 is available; fall back gracefully if GPU/WebGL2 initialization fails.
   useEffect(() => {
@@ -271,6 +729,16 @@ export function LyftMap({
         setFallbackMode(true);
       }
     });
+
+    const syncViewState = () => {
+      const b = map.getBounds();
+      const box = { w: b.getWest(), s: b.getSouth(), e: b.getEast(), n: b.getNorth() };
+      setMlView({ zoom: map.getZoom(), bounds: box });
+      viewportCbRef.current?.(box);
+      const c = map.getCenter();
+      const dist = Math.hypot(c.lng - userLng, c.lat - userLat);
+      setMapMoved(dist > 0.0004);
+    };
 
     map.on('load', () => {
       styleReadyRef.current = true;
@@ -315,36 +783,44 @@ export function LyftMap({
           },
         });
       }
+
+      if (!map.getSource('spider-lines')) {
+        map.addSource('spider-lines', {
+          type: 'geojson',
+          data: { type: 'FeatureCollection', features: [] },
+        });
+        map.addLayer({
+          id: 'spider-lines-layer',
+          type: 'line',
+          source: 'spider-lines',
+          layout: { 'line-cap': 'round' },
+          paint: {
+            'line-color': '#FFFFFF',
+            'line-width': 1.5,
+            'line-opacity': 0.75,
+          },
+        });
+      }
+
+      syncViewState();
     });
 
-    map.on('moveend', () => {
-      const c = map.getCenter();
-      const dist = Math.hypot(c.lng - userLng, c.lat - userLat);
-      setMapMoved(dist > 0.0004);
+    map.on('moveend', syncViewState);
+    map.on('zoomend', syncViewState);
+    map.on('click', (e) => {
+      const target = e.originalEvent?.target as HTMLElement | null;
+      if (target && target.closest('button')) return;
+      setSpiderfy(null);
     });
 
     mapRef.current = map;
-    const reportViewport = () => {
-      const b = map.getBounds();
-      viewportCbRef.current?.({ w: b.getWest(), s: b.getSouth(), e: b.getEast(), n: b.getNorth() });
-    };
-    map.on('moveend', reportViewport);
-    map.once('load', reportViewport);
 
     return () => {
       styleReadyRef.current = false;
       userMarkerRef.current?.remove();
       userMarkerRef.current = null;
-      nearbyMarkersRef.current.forEach((m) => m.remove());
-      nearbyMarkersRef.current.clear();
-      providerMarkersRef.current.forEach(({ marker }) => marker.remove());
-      providerMarkersRef.current.clear();
-      staticMarkersRef.current.forEach((m) => m.remove());
-      staticMarkersRef.current = [];
-      agencyMarkersRef.current.forEach((m) => m.remove());
-      agencyMarkersRef.current = [];
-      globalMarkersRef.current.forEach((m) => m.remove());
-      globalMarkersRef.current = [];
+      clusterMarkersRef.current.forEach((m) => m.remove());
+      clusterMarkersRef.current = [];
       liveMarkerObjRef.current?.remove();
       liveMarkerObjRef.current = null;
       map.remove();
@@ -400,7 +876,7 @@ export function LyftMap({
     setMapMoved(dist > 0.0004);
   }, [fallbackMode, fbCenter, fbZoom, fbSize, userLat, userLng]);
 
-  // Own marker (blue) + 100 m geofence + auto-recenter when real GPS moves significantly
+  // Own marker (blue/yellow/red) + 100 m geofence + auto-recenter when real GPS moves significantly
   useEffect(() => {
     const map = mapRef.current;
     if (!map || fallbackMode) return;
@@ -421,9 +897,15 @@ export function LyftMap({
           : '';
     userElRef.current.onclick =
       activeRole === 'public' && onPickSelfPublic
-        ? () => onPickSelfPublic()
+        ? (ev) => {
+            ev.stopPropagation();
+            onPickSelfPublic();
+          }
         : activeRole === 'provider' && onPickSelfProvider
-          ? () => onPickSelfProvider()
+          ? (ev) => {
+              ev.stopPropagation();
+              onPickSelfProvider();
+            }
           : null;
 
     if (!userMarkerRef.current) {
@@ -462,51 +944,6 @@ export function LyftMap({
     onPickSelfProvider,
   ]);
 
-  // Nearby live Socket.io markers (red = provider, yellow = public user) — clickable to open summary modal
-  useEffect(() => {
-    const map = mapRef.current;
-    if (!map || fallbackMode) return;
-
-    const currentMap = nearbyMarkersRef.current;
-    const activeIds = new Set(isSignedIn ? nearbyUsers.map((u) => u.id) : []);
-
-    for (const [id, marker] of currentMap.entries()) {
-      if (!activeIds.has(id)) {
-        marker.remove();
-        currentMap.delete(id);
-      }
-    }
-
-    if (!isSignedIn) return;
-
-    for (const u of nearbyUsers) {
-      const isPub = u.role === 'public' || u.role === 'rider';
-      const nextClass = `ml-nearby-pin${isPub ? ' public-pin' : ''}`;
-      const existing = currentMap.get(u.id);
-      if (existing) {
-        const el = existing.getElement();
-        el.className = nextClass;
-        el.onclick = () => onPickNearbyDot?.(u);
-        existing.setLngLat([u.lng, u.lat]);
-      } else {
-        const el = document.createElement('button');
-        el.type = 'button';
-        el.className = nextClass;
-        el.title =
-          u.distanceM !== undefined
-            ? `${isPub ? 'Public user' : 'Service provider'} · ${u.distanceM} m away`
-            : isPub
-              ? 'Public user'
-              : 'Service provider';
-        el.onclick = () => onPickNearbyDot?.(u);
-        const marker = new maplibregl.Marker({ element: el, anchor: 'center' })
-          .setLngLat([u.lng, u.lat])
-          .addTo(map);
-        currentMap.set(u.id, marker);
-      }
-    }
-  }, [fallbackMode, nearbyUsers, isSignedIn, onPickNearbyDot]);
-
   // Arrival line (no external routing API)
   useEffect(() => {
     const map = mapRef.current;
@@ -529,197 +966,207 @@ export function LyftMap({
     }
   }, [fallbackMode, routeCoords, routeVisible]);
 
-  // Agency pins (BLUE): main branch + each additional branch. Only published agencies are sent by the server.
+  // Render clustered, co-located, individual, and spiderfied pins + leader lines in MapLibre
   useEffect(() => {
     const map = mapRef.current;
     if (!map || fallbackMode) return;
-    agencyMarkersRef.current.forEach((mk) => mk.remove());
-    agencyMarkersRef.current = [];
-    if (!isSignedIn || !agencies) return;
-    for (const a of agencies) {
-      const points = [
-        { lat: a.lat, lng: a.lng, label: a.name },
-        ...a.branches.map((b) => ({ lat: b.lat, lng: b.lng, label: `${a.name} · ${b.label}` })),
-      ];
-      for (const pt of points) {
+
+    clusterMarkersRef.current.forEach((mk) => mk.remove());
+    clusterMarkersRef.current = [];
+
+    const createIndividualEl = (item: UnifiedPin): HTMLElement => {
+      if (item.kind === 'provider') {
+        const p = item.provider;
         const el = document.createElement('button');
         el.type = 'button';
-        el.title = pt.label;
-        el.setAttribute('aria-label', `Agency: ${pt.label}`);
-        el.style.cssText =
-          'width:18px;height:18px;border-radius:50%;background:#2563EB;border:3px solid #fff;box-shadow:0 0 0 2px rgba(37,99,235,.45);padding:0;cursor:pointer;';
-        el.onclick = () => onPickAgency?.(a.id);
-        agencyMarkersRef.current.push(
-          new maplibregl.Marker({ element: el, anchor: 'center' }).setLngLat([pt.lng, pt.lat]).addTo(map)
-        );
-      }
-    }
-  }, [fallbackMode, agencies, isSignedIn, tab, activeRole, onPickAgency]);
-
-  // Global public map pins (every registered participant with an active subscription, online or offline)
-  useEffect(() => {
-    const map = mapRef.current;
-    if (!map || fallbackMode) return;
-    globalMarkersRef.current.forEach((mk) => mk.remove());
-    globalMarkersRef.current = [];
-    if (!isSignedIn || !globalPins) return;
-    const providerIds = new Set(providers.map((p) => String(p.id)));
-    const nearbyUserIds = new Set(nearbyUsers.map((u) => u.userId).filter(Boolean) as string[]);
-    for (const pin of globalPins) {
-      if (pin.kind === 'provider' && providerIds.has(String(pin.id))) continue;
-      if (pin.kind === 'public' && nearbyUserIds.has(String(pin.id))) continue;
-      const el = document.createElement('button');
-      el.type = 'button';
-      el.title = `${pin.name}${pin.online ? '' : ' (offline)'}`;
-      el.setAttribute('aria-label', `${pin.kind === 'provider' ? 'Service provider' : 'User'}: ${pin.name}`);
-      const color = pin.kind === 'provider' ? '#FE2C55' : '#FFC107';
-      el.style.cssText = `width:13px;height:13px;border-radius:50%;background:${color};border:2px solid #fff;padding:0;cursor:pointer;filter:opacity(${pin.online ? 1 : 0.5});`;
-      el.onclick = () => onPickGlobalPin?.(pin);
-      globalMarkersRef.current.push(
-        new maplibregl.Marker({ element: el, anchor: 'center' }).setLngLat([pin.lng, pin.lat]).addTo(map)
-      );
-    }
-  }, [fallbackMode, globalPins, providers, nearbyUsers, isSignedIn, onPickGlobalPin]);
-
-  // Interactive provider/customer profile markers for PopApp screens (smooth position updates)
-  useEffect(() => {
-    const map = mapRef.current;
-    if (!map || fallbackMode) return;
-
-    staticMarkersRef.current.forEach((m) => m.remove());
-    staticMarkersRef.current = [];
-
-    const provMap = providerMarkersRef.current;
-    const activeProvIds = new Set<number>();
-
-    if (isSignedIn) {
-      const qLower = query.trim().toLowerCase();
-      providers.forEach((p, i) => {
-        const match =
-          !qLower ||
-          p.n.toLowerCase().includes(qLower) ||
-          p.t.toLowerCase().includes(qLower) ||
-          (p.city || '').toLowerCase().includes(qLower) ||
-          (p.citiesEstates || []).some((ce) => ce.toLowerCase().includes(qLower));
-        const visible =
-          activeRole === 'public' && tab === 'home' && !browseMap
-            ? i === selectedIndex && !(stage === 'arrive' && mode === 'outcall')
-            : match;
-        if (!visible) return;
-
-        activeProvIds.add(p.id);
-        const sel = i === selectedIndex && browseMap && activeRole === 'public';
-        const pinEta = Math.max(1, Math.round(p.d / 10));
-
-        const existing = provMap.get(p.id);
-        if (existing) {
-          existing.el.className = `ml-pin${sel ? ' sel' : ''}`;
-          existing.el.onclick = () => onPickProvider(i);
-          existing.el.replaceChildren();
-          if (sel) {
-            const etaTag = document.createElement('span');
-            etaTag.className = 'ml-eta';
-            etaTag.textContent = `${pinEta} min`;
-            existing.el.appendChild(etaTag);
-          }
-          const txt = document.createElement('span');
-          txt.textContent = p.i;
-          existing.el.appendChild(txt);
-          const dot = document.createElement('span');
-          dot.className = `ml-dot${p.live && p.subscribed !== false ? ' live' : ''}`;
-          existing.el.appendChild(dot);
-          existing.marker.setLngLat([p.lng, p.lat]);
-        } else {
-          const el = document.createElement('button');
-          el.type = 'button';
-          el.className = `ml-pin${sel ? ' sel' : ''}`;
-          el.onclick = () => onPickProvider(i);
-
-          if (sel) {
-            const etaTag = document.createElement('span');
-            etaTag.className = 'ml-eta';
-            etaTag.textContent = `${pinEta} min`;
-            el.appendChild(etaTag);
-          }
-
-          const txt = document.createElement('span');
-          txt.textContent = p.i;
-          el.appendChild(txt);
-
-          const dot = document.createElement('span');
-          dot.className = `ml-dot${p.live && p.subscribed !== false ? ' live' : ''}`;
-          el.appendChild(dot);
-
-          const marker = new maplibregl.Marker({ element: el, anchor: 'center' })
-            .setLngLat([p.lng, p.lat])
-            .addTo(map);
-          provMap.set(p.id, { marker, el });
+        el.className = `ml-pin${item.selected ? ' sel' : ''}`;
+        el.onclick = (ev) => {
+          ev.stopPropagation();
+          triggerPinClick(item);
+        };
+        if (item.selected) {
+          const etaTag = document.createElement('span');
+          etaTag.className = 'ml-eta';
+          etaTag.textContent = `${item.etaMin} min`;
+          el.appendChild(etaTag);
         }
-      });
-    }
-
-    for (const [id, entry] of provMap.entries()) {
-      if (!activeProvIds.has(id)) {
-        entry.marker.remove();
-        provMap.delete(id);
+        const txt = document.createElement('span');
+        txt.textContent = p.i;
+        el.appendChild(txt);
+        const dot = document.createElement('span');
+        dot.className = `ml-dot${p.live && p.subscribed !== false ? ' live' : ''}`;
+        el.appendChild(dot);
+        appendStarBadgeDom(el, item.starCount);
+        return el;
       }
-    }
 
-    if (isSignedIn) {
-      nearbyCustomers.forEach((c) => {
-        const sel = selectedCustomerId === c.id;
+      if (item.kind === 'customer') {
+        const c = item.customer;
         const el = document.createElement('button');
         el.type = 'button';
-        el.className = `ml-pin cust${sel ? ' sel' : ''}`;
-        el.onclick = () => onPickCustomer(c);
+        el.className = `ml-pin cust${item.selected ? ' sel' : ''}`;
+        el.onclick = (ev) => {
+          ev.stopPropagation();
+          triggerPinClick(item);
+        };
         const txt = document.createElement('span');
         txt.textContent = c.initials;
         el.appendChild(txt);
+        appendStarBadgeDom(el, item.starCount);
+        return el;
+      }
 
-        staticMarkersRef.current.push(
-          new maplibregl.Marker({ element: el, anchor: 'center' })
-            .setLngLat([c.lng, c.lat])
-            .addTo(map)
+      if (item.kind === 'nearby') {
+        const u = item.user;
+        const isPub = u.role === 'public' || u.role === 'rider';
+        const el = document.createElement('button');
+        el.type = 'button';
+        el.className = `ml-nearby-pin${isPub ? ' public-pin' : ''}`;
+        el.style.position = 'relative';
+        el.title =
+          u.distanceM !== undefined
+            ? `${isPub ? 'Public user' : 'Service provider'} · ${u.distanceM} m away`
+            : isPub
+              ? 'Public user'
+              : 'Service provider';
+        el.onclick = (ev) => {
+          ev.stopPropagation();
+          triggerPinClick(item);
+        };
+        appendStarBadgeDom(el, item.starCount);
+        return el;
+      }
+
+      if (item.kind === 'agency') {
+        const el = document.createElement('button');
+        el.type = 'button';
+        el.title = item.label;
+        el.setAttribute('aria-label', `Agency: ${item.label}`);
+        el.style.cssText =
+          'width:18px;height:18px;border-radius:50%;background:#2563EB;border:3px solid #fff;box-shadow:0 0 0 2px rgba(37,99,235,.45);padding:0;cursor:pointer;position:relative;';
+        el.onclick = (ev) => {
+          ev.stopPropagation();
+          triggerPinClick(item);
+        };
+        appendStarBadgeDom(el, item.starCount);
+        return el;
+      }
+
+      if (item.kind === 'global') {
+        const pin = item.globalPin;
+        const el = document.createElement('button');
+        el.type = 'button';
+        el.title = `${pin.name}${pin.online ? '' : ' (offline)'}`;
+        el.setAttribute(
+          'aria-label',
+          `${pin.kind === 'provider' ? 'Service provider' : 'User'}: ${pin.name}`
         );
-      });
+        const color = pin.kind === 'provider' ? '#FE2C55' : '#FFC107';
+        el.style.cssText = `width:13px;height:13px;border-radius:50%;background:${color};border:2px solid #fff;padding:0;cursor:pointer;opacity:${
+          pin.online ? 1 : 0.5
+        };position:relative;`;
+        el.onclick = (ev) => {
+          ev.stopPropagation();
+          triggerPinClick(item);
+        };
+        appendStarBadgeDom(el, item.starCount);
+        return el;
+      }
+
+      const el = document.createElement('div');
+      el.className = 'ml-pin req';
+      el.textContent = item.req.i;
+      return el;
+    };
+
+    // 1. Cluster bubbles (count only — NO star totals)
+    for (const cl of computedRender.clusters) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `ml-cluster ${clusterTierClass(cl.count)}`;
+      btn.textContent = String(cl.count);
+      btn.setAttribute('aria-label', `${cl.count} pins in cluster`);
+      btn.title = cl.canZoomExpand ? `Zoom into ${cl.count} pins` : `Expand ${cl.count} co-located pins`;
+      btn.onclick = (ev) => {
+        ev.stopPropagation();
+        if (cl.canZoomExpand && typeof cl.clusterId === 'number') {
+          const nextZoom = Math.min(18, clusterIndex.getClusterExpansionZoom(cl.clusterId));
+          setSpiderfy(null);
+          map.flyTo({ center: [cl.lng, cl.lat], zoom: nextZoom, duration: 420 });
+        } else {
+          setSpiderfy({
+            key: cl.key,
+            centerLat: cl.lat,
+            centerLng: cl.lng,
+            zoom: map.getZoom(),
+            pinKeys: cl.leaves.map((lf) => lf.pinKey),
+          });
+        }
+      };
+      clusterMarkersRef.current.push(
+        new maplibregl.Marker({ element: btn, anchor: 'center' }).setLngLat([cl.lng, cl.lat]).addTo(map)
+      );
     }
 
-    if (activeRole === 'provider' && tab === 'home' && locationOn && providerSubscribed) {
-      providerRequests.forEach((q, i) => {
-        const angle = i * 2.4 + 0.8;
-        const rLat = userLat + (Math.sin(angle) * 55) / 111320;
-        const rLng = userLng + (Math.cos(angle) * 55) / (111320 * Math.cos((userLat * Math.PI) / 180));
-        const el = document.createElement('div');
-        el.className = 'ml-pin req';
-        el.textContent = q.i;
-        staticMarkersRef.current.push(
+    // 2. Individual pins
+    for (const item of computedRender.singles) {
+      const el = createIndividualEl(item);
+      clusterMarkersRef.current.push(
+        new maplibregl.Marker({ element: el, anchor: 'center' })
+          .setLngLat([item.lng, item.lat])
+          .addTo(map)
+      );
+    }
+
+    // 3. Spiderfied center collapse dot + fanned-out pins + leader lines
+    if (spiderfy && computedRender.spiderItems.length >= 2) {
+      const hub = document.createElement('button');
+      hub.type = 'button';
+      hub.title = 'Collapse expanded pins';
+      hub.setAttribute('aria-label', 'Collapse expanded pins');
+      hub.style.cssText =
+        'width:14px;height:14px;border-radius:50%;background:#151922;border:2px solid #FFFFFF;padding:0;cursor:pointer;z-index:2;';
+      hub.onclick = (ev) => {
+        ev.stopPropagation();
+        setSpiderfy(null);
+      };
+      clusterMarkersRef.current.push(
+        new maplibregl.Marker({ element: hub, anchor: 'center' })
+          .setLngLat([spiderfy.centerLng, spiderfy.centerLat])
+          .addTo(map)
+      );
+
+      for (const sp of computedRender.spiderItems) {
+        const el = createIndividualEl(sp.item);
+        clusterMarkersRef.current.push(
           new maplibregl.Marker({ element: el, anchor: 'center' })
-            .setLngLat([rLng, rLat])
+            .setLngLat([sp.lng, sp.lat])
             .addTo(map)
         );
-      });
+      }
+
+      if (styleReadyRef.current) {
+        const src = map.getSource('spider-lines') as maplibregl.GeoJSONSource | undefined;
+        src?.setData({
+          type: 'FeatureCollection',
+          features: computedRender.spiderItems.map((sp) => ({
+            type: 'Feature',
+            properties: {},
+            geometry: {
+              type: 'LineString',
+              coordinates: [
+                [spiderfy.centerLng, spiderfy.centerLat],
+                [sp.lng, sp.lat],
+              ],
+            },
+          })),
+        });
+      }
+    } else if (styleReadyRef.current) {
+      const src = map.getSource('spider-lines') as maplibregl.GeoJSONSource | undefined;
+      src?.setData({ type: 'FeatureCollection', features: [] });
     }
-  }, [
-    fallbackMode,
-    isSignedIn,
-    activeRole,
-    tab,
-    stage,
-    mode,
-    userLat,
-    userLng,
-    locationOn,
-    providerSubscribed,
-    providers,
-    nearbyCustomers,
-    selectedCustomerId,
-    selectedIndex,
-    query,
-    providerRequests,
-    browseMap,
-    onPickCustomer,
-    onPickProvider,
-  ]);
+  }, [fallbackMode, computedRender, clusterIndex, spiderfy, triggerPinClick]);
 
   // Moving arrival marker
   useEffect(() => {
@@ -768,11 +1215,9 @@ export function LyftMap({
     (156543.03392 * Math.cos((userLat * Math.PI) / 180)) / Math.pow(2, fbZoom);
   const geofencePx = Math.max(8, 100 / metersPerPixel);
   const userPos = project(userLat, userLng);
-  const qLower = query.trim().toLowerCase();
-  const providerIdSet = new Set(providers.map((p) => String(p.id)));
-  const nearbyUserIdSet = new Set(nearbyUsers.map((u) => u.userId).filter(Boolean) as string[]);
 
   const handleZoomIn = () => {
+    setSpiderfy(null);
     if (fallbackMode) {
       setFbZoom((z) => Math.min(19, z + 1));
     } else {
@@ -781,6 +1226,7 @@ export function LyftMap({
   };
 
   const handleZoomOut = () => {
+    setSpiderfy(null);
     if (fallbackMode) {
       setFbZoom((z) => Math.max(2, z - 1));
     } else {
@@ -789,6 +1235,7 @@ export function LyftMap({
   };
 
   const handleRecenter = () => {
+    setSpiderfy(null);
     if (fallbackMode) {
       setFbCenter({ lat: userLat, lng: userLng });
       setFbZoom(16);
@@ -797,6 +1244,168 @@ export function LyftMap({
       mapRef.current?.flyTo({ center: [userLng, userLat], zoom: 16, duration: 400 });
       setMapMoved(false);
     }
+  };
+
+  const renderFallbackPin = (item: UnifiedPin, lat: number, lng: number, extraKey = '') => {
+    const pos = project(lat, lng);
+    const key = `${item.pinKey}${extraKey}`;
+    if (item.kind === 'provider') {
+      const p = item.provider;
+      return (
+        <button
+          key={key}
+          type="button"
+          className={`ml-pin${item.selected ? ' sel' : ''}`}
+          onClick={(e) => {
+            e.stopPropagation();
+            triggerPinClick(item);
+          }}
+          style={{
+            position: 'absolute',
+            left: `${pos.x}px`,
+            top: `${pos.y}px`,
+            transform: 'translate(-50%, -50%)',
+          }}
+        >
+          {item.selected && <span className="ml-eta">{item.etaMin} min</span>}
+          <span>{p.i}</span>
+          <span className={`ml-dot${p.live && p.subscribed !== false ? ' live' : ''}`} />
+          <StarBadgeReact count={item.starCount} />
+        </button>
+      );
+    }
+    if (item.kind === 'customer') {
+      const c = item.customer;
+      return (
+        <button
+          key={key}
+          type="button"
+          className={`ml-pin cust${item.selected ? ' sel' : ''}`}
+          onClick={(e) => {
+            e.stopPropagation();
+            triggerPinClick(item);
+          }}
+          style={{
+            position: 'absolute',
+            left: `${pos.x}px`,
+            top: `${pos.y}px`,
+            transform: 'translate(-50%, -50%)',
+          }}
+        >
+          <span>{c.initials}</span>
+          <StarBadgeReact count={item.starCount} />
+        </button>
+      );
+    }
+    if (item.kind === 'nearby') {
+      const u = item.user;
+      const isPub = u.role === 'public' || u.role === 'rider';
+      return (
+        <button
+          key={key}
+          type="button"
+          className={`ml-nearby-pin${isPub ? ' public-pin' : ''}`}
+          title={
+            u.distanceM !== undefined
+              ? `${isPub ? 'Public user' : 'Service provider'} · ${u.distanceM} m away`
+              : isPub
+                ? 'Public user'
+                : 'Service provider'
+          }
+          onClick={(e) => {
+            e.stopPropagation();
+            triggerPinClick(item);
+          }}
+          style={{
+            position: 'absolute',
+            left: `${pos.x}px`,
+            top: `${pos.y}px`,
+            transform: 'translate(-50%, -50%)',
+            zIndex: 3,
+          }}
+        >
+          <StarBadgeReact count={item.starCount} />
+        </button>
+      );
+    }
+    if (item.kind === 'agency') {
+      return (
+        <button
+          key={key}
+          type="button"
+          title={item.label}
+          aria-label={`Agency: ${item.label}`}
+          onClick={(e) => {
+            e.stopPropagation();
+            triggerPinClick(item);
+          }}
+          style={{
+            position: 'absolute',
+            left: `${pos.x}px`,
+            top: `${pos.y}px`,
+            transform: 'translate(-50%, -50%)',
+            width: '18px',
+            height: '18px',
+            borderRadius: '50%',
+            background: '#2563EB',
+            border: '3px solid #fff',
+            boxShadow: '0 0 0 2px rgba(37,99,235,.45)',
+            padding: 0,
+            cursor: 'pointer',
+            zIndex: 4,
+          }}
+        >
+          <StarBadgeReact count={item.starCount} />
+        </button>
+      );
+    }
+    if (item.kind === 'global') {
+      const pin = item.globalPin;
+      const color = pin.kind === 'provider' ? '#FE2C55' : '#FFC107';
+      return (
+        <button
+          key={key}
+          type="button"
+          title={`${pin.name}${pin.online ? '' : ' (offline)'}`}
+          aria-label={`${pin.kind === 'provider' ? 'Service provider' : 'User'}: ${pin.name}`}
+          onClick={(e) => {
+            e.stopPropagation();
+            triggerPinClick(item);
+          }}
+          style={{
+            position: 'absolute',
+            left: `${pos.x}px`,
+            top: `${pos.y}px`,
+            transform: 'translate(-50%, -50%)',
+            width: '13px',
+            height: '13px',
+            borderRadius: '50%',
+            background: color,
+            border: '2px solid #fff',
+            padding: 0,
+            cursor: 'pointer',
+            opacity: pin.online ? 1 : 0.5,
+            zIndex: 2,
+          }}
+        >
+          <StarBadgeReact count={item.starCount} />
+        </button>
+      );
+    }
+    return (
+      <div
+        key={key}
+        className="ml-pin req"
+        style={{
+          position: 'absolute',
+          left: `${pos.x}px`,
+          top: `${pos.y}px`,
+          transform: 'translate(-50%, -50%)',
+        }}
+      >
+        {item.req.i}
+      </div>
+    );
   };
 
   return (
@@ -814,12 +1423,14 @@ export function LyftMap({
               y: e.clientY,
               startCenterX: centerWorldX,
               startCenterY: centerWorldY,
+              moved: false,
             };
           }}
           onPointerMove={(e) => {
             if (!dragRef.current) return;
             const dx = e.clientX - dragRef.current.x;
             const dy = e.clientY - dragRef.current.y;
+            if (Math.hypot(dx, dy) > 4) dragRef.current.moved = true;
             const nextLat = worldYToLat(
               Math.max(0, Math.min(ws, dragRef.current.startCenterY - dy)),
               ws
@@ -828,12 +1439,16 @@ export function LyftMap({
             setFbCenter({ lat: nextLat, lng: nextLng });
           }}
           onPointerUp={() => {
+            if (dragRef.current && !dragRef.current.moved) {
+              setSpiderfy(null);
+            }
             dragRef.current = null;
           }}
           onPointerCancel={() => {
             dragRef.current = null;
           }}
           onWheel={(e) => {
+            setSpiderfy(null);
             setFbZoom((z) => Math.max(2, Math.min(19, z + (e.deltaY < 0 ? 1 : -1))));
           }}
           style={{
@@ -851,11 +1466,11 @@ export function LyftMap({
             cursor: 'grab',
           }}
         >
-          {/* 100 m geofence ring & optional active route */}
+          {/* 100 m geofence ring, optional active route & spiderfy leader lines */}
           <svg
             width={fbSize.w}
             height={fbSize.h}
-            style={{ position: 'absolute', inset: 0, pointerEvents: 'none' }}
+            style={{ position: 'absolute', inset: 0, pointerEvents: 'none', zIndex: 2 }}
           >
             <circle
               cx={userPos.x}
@@ -882,6 +1497,23 @@ export function LyftMap({
                   .join(' ')}
               />
             )}
+            {spiderfy &&
+              computedRender.spiderItems.length >= 2 &&
+              computedRender.spiderItems.map((sp) => {
+                const cPt = project(spiderfy.centerLat, spiderfy.centerLng);
+                const pPt = project(sp.lat, sp.lng);
+                return (
+                  <line
+                    key={`line-${sp.item.pinKey}`}
+                    x1={cPt.x}
+                    y1={cPt.y}
+                    x2={pPt.x}
+                    y2={pPt.y}
+                    stroke="rgba(255,255,255,0.75)"
+                    strokeWidth="1.5"
+                  />
+                );
+              })}
           </svg>
 
           {/* Own pin */}
@@ -921,195 +1553,86 @@ export function LyftMap({
             />
           </div>
 
-          {/* Global public map pins */}
-          {isSignedIn &&
-            (globalPins || []).map((pin) => {
-              if (pin.kind === 'provider' && providerIdSet.has(String(pin.id))) return null;
-              if (pin.kind === 'public' && nearbyUserIdSet.has(String(pin.id))) return null;
-              const pos = project(pin.lat, pin.lng);
-              const color = pin.kind === 'provider' ? '#FE2C55' : '#FFC107';
-              return (
+          {/* Cluster bubbles (pin count only) */}
+          {computedRender.clusters.map((cl) => {
+            const pos = project(cl.lat, cl.lng);
+            return (
+              <button
+                key={cl.key}
+                type="button"
+                className={`ml-cluster ${clusterTierClass(cl.count)}`}
+                aria-label={`${cl.count} pins in cluster`}
+                title={
+                  cl.canZoomExpand
+                    ? `Zoom into ${cl.count} pins`
+                    : `Expand ${cl.count} co-located pins`
+                }
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (cl.canZoomExpand && typeof cl.clusterId === 'number') {
+                    const nextZoom = Math.min(18, clusterIndex.getClusterExpansionZoom(cl.clusterId));
+                    setSpiderfy(null);
+                    setFbCenter({ lat: cl.lat, lng: cl.lng });
+                    setFbZoom(nextZoom);
+                  } else {
+                    setSpiderfy({
+                      key: cl.key,
+                      centerLat: cl.lat,
+                      centerLng: cl.lng,
+                      zoom: fbZoom,
+                      pinKeys: cl.leaves.map((lf) => lf.pinKey),
+                    });
+                  }
+                }}
+                style={{
+                  position: 'absolute',
+                  left: `${pos.x}px`,
+                  top: `${pos.y}px`,
+                  transform: 'translate(-50%, -50%)',
+                }}
+              >
+                {cl.count}
+              </button>
+            );
+          })}
+
+          {/* Individual unclustered pins */}
+          {computedRender.singles.map((item) => renderFallbackPin(item, item.lat, item.lng))}
+
+          {/* Active spiderfied pins + center collapse handle */}
+          {spiderfy && computedRender.spiderItems.length >= 2 && (() => {
+            const hubPos = project(spiderfy.centerLat, spiderfy.centerLng);
+            return (
+              <>
                 <button
-                  key={pin.key}
                   type="button"
-                  title={`${pin.name}${pin.online ? '' : ' (offline)'}`}
-                  aria-label={`${pin.kind === 'provider' ? 'Service provider' : 'User'}: ${pin.name}`}
-                  onClick={() => onPickGlobalPin?.(pin)}
+                  title="Collapse expanded pins"
+                  aria-label="Collapse expanded pins"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setSpiderfy(null);
+                  }}
                   style={{
                     position: 'absolute',
-                    left: `${pos.x}px`,
-                    top: `${pos.y}px`,
+                    left: `${hubPos.x}px`,
+                    top: `${hubPos.y}px`,
                     transform: 'translate(-50%, -50%)',
-                    width: '13px',
-                    height: '13px',
+                    width: '14px',
+                    height: '14px',
                     borderRadius: '50%',
-                    background: color,
-                    border: '2px solid #fff',
+                    background: '#151922',
+                    border: '2px solid #FFFFFF',
                     padding: 0,
                     cursor: 'pointer',
-                    opacity: pin.online ? 1 : 0.5,
                     zIndex: 2,
                   }}
                 />
-              );
-            })}
-
-          {/* Nearby Socket.IO pins */}
-          {isSignedIn &&
-            nearbyUsers.map((u) => {
-              const isPub = u.role === 'public' || u.role === 'rider';
-              const pos = project(u.lat, u.lng);
-              return (
-                <button
-                  key={u.id}
-                  type="button"
-                  className={`ml-nearby-pin${isPub ? ' public-pin' : ''}`}
-                  title={
-                    u.distanceM !== undefined
-                      ? `${isPub ? 'Public user' : 'Service provider'} · ${u.distanceM} m away`
-                      : isPub
-                        ? 'Public user'
-                        : 'Service provider'
-                  }
-                  onClick={() => onPickNearbyDot?.(u)}
-                  style={{
-                    position: 'absolute',
-                    left: `${pos.x}px`,
-                    top: `${pos.y}px`,
-                    transform: 'translate(-50%, -50%)',
-                    zIndex: 3,
-                  }}
-                />
-              );
-            })}
-
-          {/* Agency pins */}
-          {isSignedIn &&
-            (agencies || []).flatMap((a) => {
-              const points = [
-                { lat: a.lat, lng: a.lng, label: a.name, key: `ag-${a.id}-main` },
-                ...a.branches.map((b, bi) => ({
-                  lat: b.lat,
-                  lng: b.lng,
-                  label: `${a.name} · ${b.label}`,
-                  key: `ag-${a.id}-b-${bi}`,
-                })),
-              ];
-              return points.map((pt) => {
-                const pos = project(pt.lat, pt.lng);
-                return (
-                  <button
-                    key={pt.key}
-                    type="button"
-                    title={pt.label}
-                    aria-label={`Agency: ${pt.label}`}
-                    onClick={() => onPickAgency?.(a.id)}
-                    style={{
-                      position: 'absolute',
-                      left: `${pos.x}px`,
-                      top: `${pos.y}px`,
-                      transform: 'translate(-50%, -50%)',
-                      width: '18px',
-                      height: '18px',
-                      borderRadius: '50%',
-                      background: '#2563EB',
-                      border: '3px solid #fff',
-                      boxShadow: '0 0 0 2px rgba(37,99,235,.45)',
-                      padding: 0,
-                      cursor: 'pointer',
-                      zIndex: 4,
-                    }}
-                  />
-                );
-              });
-            })}
-
-          {/* Interactive provider markers */}
-          {isSignedIn &&
-            providers.map((p, i) => {
-              const match =
-                !qLower ||
-                p.n.toLowerCase().includes(qLower) ||
-                p.t.toLowerCase().includes(qLower) ||
-                (p.city || '').toLowerCase().includes(qLower) ||
-                (p.citiesEstates || []).some((ce) => ce.toLowerCase().includes(qLower));
-              const visible =
-                activeRole === 'public' && tab === 'home' && !browseMap
-                  ? i === selectedIndex && !(stage === 'arrive' && mode === 'outcall')
-                  : match;
-              if (!visible) return null;
-              const sel = i === selectedIndex && browseMap && activeRole === 'public';
-              const pinEta = Math.max(1, Math.round(p.d / 10));
-              const pos = project(p.lat, p.lng);
-              return (
-                <button
-                  key={p.id}
-                  type="button"
-                  className={`ml-pin${sel ? ' sel' : ''}`}
-                  onClick={() => onPickProvider(i)}
-                  style={{
-                    position: 'absolute',
-                    left: `${pos.x}px`,
-                    top: `${pos.y}px`,
-                    transform: 'translate(-50%, -50%)',
-                  }}
-                >
-                  {sel && <span className="ml-eta">{pinEta} min</span>}
-                  <span>{p.i}</span>
-                  <span className={`ml-dot${p.live && p.subscribed !== false ? ' live' : ''}`} />
-                </button>
-              );
-            })}
-
-          {/* Nearby customers */}
-          {isSignedIn &&
-            nearbyCustomers.map((c) => {
-              const sel = selectedCustomerId === c.id;
-              const pos = project(c.lat, c.lng);
-              return (
-                <button
-                  key={c.id}
-                  type="button"
-                  className={`ml-pin cust${sel ? ' sel' : ''}`}
-                  onClick={() => onPickCustomer(c)}
-                  style={{
-                    position: 'absolute',
-                    left: `${pos.x}px`,
-                    top: `${pos.y}px`,
-                    transform: 'translate(-50%, -50%)',
-                  }}
-                >
-                  <span>{c.initials}</span>
-                </button>
-              );
-            })}
-
-          {/* Provider incoming request markers */}
-          {activeRole === 'provider' &&
-            tab === 'home' &&
-            locationOn &&
-            providerSubscribed &&
-            providerRequests.map((q, i) => {
-              const angle = i * 2.4 + 0.8;
-              const rLat = userLat + (Math.sin(angle) * 55) / 111320;
-              const rLng =
-                userLng + (Math.cos(angle) * 55) / (111320 * Math.cos((userLat * Math.PI) / 180));
-              const pos = project(rLat, rLng);
-              return (
-                <div
-                  key={q.id}
-                  className="ml-pin req"
-                  style={{
-                    position: 'absolute',
-                    left: `${pos.x}px`,
-                    top: `${pos.y}px`,
-                    transform: 'translate(-50%, -50%)',
-                  }}
-                >
-                  {q.i}
-                </div>
-              );
-            })}
+                {computedRender.spiderItems.map((sp) =>
+                  renderFallbackPin(sp.item, sp.lat, sp.lng, '-spider')
+                )}
+              </>
+            );
+          })()}
 
           {/* Moving arrival marker */}
           {liveMarker && (() => {

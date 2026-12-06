@@ -14,6 +14,7 @@
   },
   "dependencies": {
     "@tailwindcss/vite": "^4.3.3",
+    "@types/supercluster": "^7.1.3",
     "@vitejs/plugin-react": "^6.1.1",
     "express": "^4.21.2",
     "lucide-react": "^0.546.0",
@@ -23,6 +24,7 @@
     "react-dom": "^19.0.1",
     "socket.io": "^4.8.4",
     "socket.io-client": "^4.8.4",
+    "supercluster": "^9.1.0",
     "vite": "^8.3.0"
   },
   "devDependencies": {
