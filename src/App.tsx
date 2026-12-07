@@ -557,6 +557,7 @@ export default function App() {
   const [agencyFormMode, setAgencyFormMode] = useState<null | 'register' | 'edit'>(null);
   const [agencyViewId, setAgencyViewId] = useState<number | null>(null);
   const [agencyProfileId, setAgencyProfileId] = useState<number | null>(null);
+  const [agencyProfileFallback, setAgencyProfileFallback] = useState<AgencyPublic | null>(null);
   const [agencyListOpen, setAgencyListOpen] = useState(false);
   const [providerInbox, setProviderInbox] = useState<InboxThread[]>([]);
   const [adminAgencies, setAdminAgencies] = useState<AgencyAdminItem[]>([]);
@@ -960,6 +961,18 @@ export default function App() {
           setLiveChatItems((prev) => mergeLiveChatItem(prev, item));
           return;
         }
+        if (msg.type === 'livechat:updated') {
+          const item = msg.data as ChatItem;
+          setLiveChatItems((prev) => mergeLiveChatItem(prev, item));
+          return;
+        }
+        if (msg.type === 'livechat:deleted') {
+          const payload = msg.data as { id?: number };
+          if (typeof payload?.id === 'number') {
+            setLiveChatItems((prev) => prev.filter((x) => x.id !== payload.id));
+          }
+          return;
+        }
         if (msg.type === 'map:changed') {
           setMapTick((t) => t + 1);
           return;
@@ -1229,6 +1242,24 @@ export default function App() {
           pinModalFallbackProvider
         : pinModalFallbackProvider,
     [providers, pinModalProviderId, myProviderProfile, pinModalFallbackProvider]
+  );
+
+  const activeAgencyView = useMemo(
+    () =>
+      agencyViewId !== null
+        ? agencies.find((a) => a.id === agencyViewId) ||
+          (agencyProfileFallback?.id === agencyViewId ? agencyProfileFallback : null)
+        : null,
+    [agencies, agencyViewId, agencyProfileFallback]
+  );
+
+  const activeAgencyProfile = useMemo(
+    () =>
+      agencyProfileId !== null
+        ? agencies.find((a) => a.id === agencyProfileId) ||
+          (agencyProfileFallback?.id === agencyProfileId ? agencyProfileFallback : null)
+        : null,
+    [agencies, agencyProfileId, agencyProfileFallback]
   );
 
   // When a service provider's subscription is expired, force tab to Wallet or Notifications
@@ -2958,6 +2989,127 @@ export default function App() {
     [apiFetch, toast]
   );
 
+  const editLiveChat = useCallback(
+    async (id: number, text: string, isQuestion: boolean) => {
+      const cleanText = text.replace(/\s+/g, ' ').trim();
+      if (!cleanText) return;
+      let previousSnapshot: ChatItem | undefined;
+      setLiveChatItems((prev) =>
+        prev.map((x) => {
+          if (x.id !== id) return x;
+          previousSnapshot = x;
+          return {
+            ...x,
+            text: cleanText,
+            kind: isQuestion ? 'question' : 'comment',
+            editedAt: Date.now(),
+          };
+        })
+      );
+      try {
+        const res = await apiFetch<{ ok: boolean; item?: ChatItem }>(
+          `/api/livechat/comment/${id}`,
+          {
+            method: 'PATCH',
+            body: JSON.stringify({ text: cleanText, question: isQuestion }),
+          }
+        );
+        if (res?.item) {
+          setLiveChatItems((prev) => mergeLiveChatItem(prev, res.item!));
+        }
+      } catch (err) {
+        if (previousSnapshot) {
+          const rollback = previousSnapshot;
+          setLiveChatItems((prev) => prev.map((x) => (x.id === id ? rollback : x)));
+        }
+        toast(err instanceof Error ? err.message : 'Could not edit message');
+        throw err;
+      }
+    },
+    [apiFetch, toast]
+  );
+
+  const deleteLiveChat = useCallback(
+    async (id: number) => {
+      let removed: ChatItem | undefined;
+      setLiveChatItems((prev) => {
+        removed = prev.find((x) => x.id === id);
+        return prev.filter((x) => x.id !== id);
+      });
+      try {
+        await apiFetch(`/api/livechat/comment/${id}`, { method: 'DELETE' });
+      } catch (err) {
+        if (removed) {
+          const restore = removed;
+          setLiveChatItems((prev) =>
+            prev.some((x) => x.id === restore.id)
+              ? prev
+              : [...prev, restore].sort((a, b) => a.at - b.at).slice(-40)
+          );
+        }
+        toast(err instanceof Error ? err.message : 'Could not delete message');
+      }
+    },
+    [apiFetch, toast]
+  );
+
+  const openLiveChatAuthorProfile = useCallback(
+    async (item: ChatItem) => {
+      if (!item.userId || !userRef.current) return;
+      try {
+        const res = await apiFetch<
+          | { kind: 'agency'; agency: AgencyPublic }
+          | { kind: 'provider'; provider: Provider }
+          | { kind: 'public'; customer: MapCustomer }
+        >(`/api/livechat/profile/${encodeURIComponent(item.userId)}`);
+
+        setPinModalProviderId(null);
+        setPinModalFallbackProvider(null);
+        setPinModalCustomer(null);
+        setAgencyViewId(null);
+        setAgencyProfileId(null);
+        setAgencyListOpen(false);
+        setChatModalCustomer(null);
+        setChatModalProvider(null);
+
+        if (res.kind === 'agency' && res.agency) {
+          setAgencyProfileFallback(res.agency);
+          setAgencyProfileId(res.agency.id);
+          return;
+        }
+        if (res.kind === 'provider' && res.provider) {
+          const viewerRole = userRef.current.role;
+          if (viewerRole === 'public') {
+            const idx = providersRef.current.findIndex((p) => p.id === res.provider.id);
+            if (idx >= 0) {
+              setSelectedIndex(idx);
+              setTab('home');
+              setOverlay(null);
+              setStage('profile');
+              return;
+            }
+          }
+          setPinModalFallbackProvider(res.provider);
+          setPinModalProviderId(res.provider.id);
+          return;
+        }
+        if (res.kind === 'public' && res.customer) {
+          setSelectedCustomer(res.customer);
+          setPinModalCustomer(res.customer);
+          if (item.userId === userRef.current.id && userRef.current.role === 'public') {
+            setTab('home');
+            setOverlay(null);
+            setStage('home');
+            setPublicSettingsOpen(true);
+          }
+        }
+      } catch (err) {
+        toast(err instanceof Error ? err.message : 'Could not open profile');
+      }
+    },
+    [apiFetch, toast]
+  );
+
   const fetchGlobalPins = useCallback(async () => {
     const b = mapBoxRef.current;
     if (!user?.id || !b) return;
@@ -3307,7 +3459,15 @@ export default function App() {
         </div>
 
         {user && activeRole !== 'admin' && (
-          <LiveChat items={liveChatItems} onSend={sendLiveChat} avatarVersions={avatarVersions} />
+          <LiveChat
+            items={liveChatItems}
+            currentUserId={user.id}
+            onSend={sendLiveChat}
+            onEdit={editLiveChat}
+            onDelete={deleteLiveChat}
+            onOpenProfile={(item) => void openLiveChatAuthorProfile(item)}
+            avatarVersions={avatarVersions}
+          />
         )}
 
         <div id="toast" className={toastOn ? 'on' : ''}>
@@ -6626,13 +6786,16 @@ export default function App() {
           onChat={(a) => handleOpenAgencyChat(a)}
         />
       )}
-      {agencyViewId !== null && agencies.find((a) => a.id === agencyViewId) && (
+      {activeAgencyView && (
         <AgencyCardModal
-          agency={agencies.find((a) => a.id === agencyViewId)!}
-          starred={starredAccountIds.includes(providerAccountKey(agencyViewId))}
-          isSelf={myProviderProfile?.id === agencyViewId}
+          agency={activeAgencyView}
+          starred={starredAccountIds.includes(providerAccountKey(activeAgencyView.id))}
+          isSelf={myProviderProfile?.id === activeAgencyView.id}
           onToggleStar={(a) => handleToggleStar(providerAccountKey(a.id))}
-          onClose={() => setAgencyViewId(null)}
+          onClose={() => {
+            setAgencyViewId(null);
+            setAgencyProfileFallback(null);
+          }}
           onChat={(a) => handleOpenAgencyChat(a)}
           onVisitProfile={(a) => {
             setAgencyViewId(null);
@@ -6640,18 +6803,21 @@ export default function App() {
           }}
         />
       )}
-      {agencyProfileId !== null && agencies.find((a) => a.id === agencyProfileId) && (
+      {activeAgencyProfile && (
         <AgencyProfileModal
-          agency={agencies.find((a) => a.id === agencyProfileId)!}
-          starred={starredAccountIds.includes(providerAccountKey(agencyProfileId))}
-          isSelf={myProviderProfile?.id === agencyProfileId}
+          agency={activeAgencyProfile}
+          starred={starredAccountIds.includes(providerAccountKey(activeAgencyProfile.id))}
+          isSelf={myProviderProfile?.id === activeAgencyProfile.id}
           onToggleStar={(a) => handleToggleStar(providerAccountKey(a.id))}
           onBack={() => {
-            const id = agencyProfileId;
+            const id = activeAgencyProfile.id;
             setAgencyProfileId(null);
             setAgencyViewId(id);
           }}
-          onClose={() => setAgencyProfileId(null)}
+          onClose={() => {
+            setAgencyProfileId(null);
+            setAgencyProfileFallback(null);
+          }}
           onChat={(a) => handleOpenAgencyChat(a)}
         />
       )}

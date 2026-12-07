@@ -1203,6 +1203,171 @@ app.post('/api/livechat/comment', requireAuth, (req, res) => {
   res.status(201).json({ ok: true, id: item?.id, item });
 });
 
+const LIVECHAT_EDIT_WINDOW_MS = 60_000;
+
+app.patch('/api/livechat/comment/:id', requireAuth, (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) {
+    res.status(400).json({ error: 'Invalid message ID' });
+    return;
+  }
+  const item = liveChat.find((x) => x.id === id);
+  if (!item) {
+    res.status(404).json({ error: 'Message not found' });
+    return;
+  }
+  if (item.kind !== 'comment' && item.kind !== 'question') {
+    res.status(403).json({ error: 'Only chat messages can be edited' });
+    return;
+  }
+  if (!item.userId || item.userId !== req.session.userId) {
+    res.status(403).json({ error: 'You can only edit your own chat messages' });
+    return;
+  }
+  if (Date.now() - Number(item.at || 0) > LIVECHAT_EDIT_WINDOW_MS) {
+    res.status(403).json({ error: 'Edit window expired. Messages can only be edited within 1 minute.' });
+    return;
+  }
+  const text = typeof req.body?.text === 'string' ? req.body.text.replace(/\s+/g, ' ').trim() : '';
+  if (!text) {
+    res.status(400).json({ error: 'Type a message' });
+    return;
+  }
+  if (Array.from(text).length > 100) {
+    res.status(400).json({ error: 'Message must be 100 characters or fewer' });
+    return;
+  }
+  item.text = text;
+  if (typeof req.body?.question === 'boolean') {
+    item.kind = req.body.question ? 'question' : 'comment';
+  }
+  item.editedAt = Date.now();
+  const payload = {
+    ...item,
+    avatarUrl: item.userId ? getUserAvatarUrl(item.userId) : item.avatarUrl || null,
+  };
+  io.emit('event', { type: 'livechat:updated', data: payload });
+  res.json({ ok: true, item: payload });
+});
+
+app.delete('/api/livechat/comment/:id', requireAuth, (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) {
+    res.status(400).json({ error: 'Invalid message ID' });
+    return;
+  }
+  const idx = liveChat.findIndex((x) => x.id === id);
+  if (idx < 0) {
+    res.status(404).json({ error: 'Message not found' });
+    return;
+  }
+  const item = liveChat[idx];
+  if (item.kind !== 'comment' && item.kind !== 'question') {
+    res.status(403).json({ error: 'Only chat messages can be deleted' });
+    return;
+  }
+  if (!item.userId || item.userId !== req.session.userId) {
+    res.status(403).json({ error: 'You can only delete your own chat messages' });
+    return;
+  }
+  liveChat.splice(idx, 1);
+  io.emit('event', { type: 'livechat:deleted', data: { id: item.id, userId: item.userId } });
+  res.json({ ok: true, id: item.id });
+});
+
+app.get('/api/livechat/profile/:userId', requireAuth, (req, res) => {
+  const targetUserId = String(req.params.userId || '').trim();
+  if (!targetUserId) {
+    res.status(400).json({ error: 'User ID required' });
+    return;
+  }
+  const targetUser = users.get(targetUserId);
+  if (!targetUser) {
+    res.status(404).json({ error: 'User profile not found' });
+    return;
+  }
+  const viewer = users.get(req.session.userId);
+  const viewerLat = viewer?.lat ?? NAIROBI_CENTER.lat;
+  const viewerLng = viewer?.lng ?? NAIROBI_CENTER.lng;
+  const isSelf = targetUserId === req.session.userId;
+
+  const prov = findProviderByUserId(targetUserId);
+  if (prov) {
+    if (prov.blacklisted && !isSelf) {
+      res.status(404).json({ error: 'Profile unavailable' });
+      return;
+    }
+    if (prov.kind === 'agency') {
+      res.json({ kind: 'agency', agency: serializeAgencyPublic(prov) });
+      return;
+    }
+    const dMeters =
+      viewer?.locationOn && Number.isFinite(prov.lat) && Number.isFinite(prov.lng)
+        ? Math.round(haversineMeters(viewerLat, viewerLng, prov.lat, prov.lng))
+        : prov.distanceM;
+    res.json({
+      kind: 'provider',
+      provider: serializeProvider(prov, isSelf, dMeters, req.session.userId),
+    });
+    return;
+  }
+
+  const isDiscreet = Boolean(targetUser.discreet || targetUser.invisible);
+  if (isDiscreet && !isSelf) {
+    res.json({
+      kind: 'public',
+      customer: {
+        id: targetUser.id,
+        userId: targetUser.id,
+        avatarUrl: getUserAvatarUrl(targetUser),
+        name: 'Someone',
+        initials: 'PU',
+        distanceM: 0,
+        lat: NAIROBI_CENTER.lat,
+        lng: NAIROBI_CENTER.lng,
+        revealPhone: false,
+        phone: null,
+        wantedService: '',
+        proposedPrice: null,
+        starCount: Number(targetUser.starCount || 0),
+      },
+    });
+    return;
+  }
+
+  const dist = isSelf
+    ? 0
+    : Math.round(
+        haversineMeters(
+          viewerLat,
+          viewerLng,
+          targetUser.lat ?? NAIROBI_CENTER.lat,
+          targetUser.lng ?? NAIROBI_CENTER.lng
+        )
+      );
+  res.json({
+    kind: 'public',
+    customer: {
+      id: targetUser.id,
+      userId: targetUser.id,
+      avatarUrl: getUserAvatarUrl(targetUser),
+      name: targetUser.isGuest ? 'Guest' : targetUser.username || 'Public User',
+      initials: makeInitials(targetUser.isGuest ? 'Guest' : targetUser.username || 'PU'),
+      distanceM: dist,
+      lat: targetUser.lat ?? NAIROBI_CENTER.lat,
+      lng: targetUser.lng ?? NAIROBI_CENTER.lng,
+      revealPhone: Boolean(targetUser.revealPhone),
+      phone: targetUser.revealPhone && targetUser.phone ? targetUser.phone : null,
+      wantedService: String(targetUser.wantedService || ''),
+      proposedPrice:
+        typeof targetUser.proposedPrice === 'number' && targetUser.proposedPrice > 0
+          ? targetUser.proposedPrice
+          : null,
+      starCount: Number(targetUser.starCount || 0),
+    },
+  });
+});
+
 app.get('/api/public/map/status', requireAuth, (req, res) => {
   const u = users.get(req.session.userId);
   if (!u || u.isGuest) {

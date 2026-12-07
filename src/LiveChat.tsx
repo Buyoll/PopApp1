@@ -1,3 +1,4 @@
+import { Pencil, Trash2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 
 export type ChatKind = 'comment' | 'question' | 'gift' | 'like' | 'follow' | 'join';
@@ -6,6 +7,7 @@ export interface ChatItem {
   id: number;
   clientId?: string;
   at: number;
+  editedAt?: number;
   kind: ChatKind;
   userId?: string;
   avatarUrl?: string | null;
@@ -17,6 +19,7 @@ export interface ChatItem {
 
 const MAX_RENDERED = 40;
 const MAX_CHARS = 100;
+const EDIT_WINDOW_MS = 60_000;
 
 const COMMENT_PALETTE: { bg: string; fg: string }[] = [
   { bg: 'rgba(190, 24, 60, 0.9)', fg: '#FFFFFF' },   // Crimson
@@ -105,6 +108,9 @@ function describe(item: ChatItem): { icon: string; body: React.ReactNode; accent
         body: (
           <>
             <b>{item.name}</b> {item.text}
+            {item.editedAt ? (
+              <span style={{ fontSize: '9.5px', opacity: 0.72 }}> (edited)</span>
+            ) : null}
           </>
         ),
       };
@@ -115,6 +121,9 @@ function describe(item: ChatItem): { icon: string; body: React.ReactNode; accent
         body: (
           <>
             <b>{item.name}</b> {item.text}
+            {item.editedAt ? (
+              <span style={{ fontSize: '9.5px', opacity: 0.72 }}> (edited)</span>
+            ) : null}
           </>
         ),
       };
@@ -160,24 +169,62 @@ function describe(item: ChatItem): { icon: string; body: React.ReactNode; accent
 
 export function LiveChat({
   items,
+  currentUserId,
   onSend,
+  onEdit,
+  onDelete,
+  onOpenProfile,
   avatarVersions,
 }: {
   items: ChatItem[];
+  currentUserId?: string;
   onSend: (text: string, isQuestion: boolean) => Promise<void>;
+  onEdit?: (id: number, text: string, isQuestion: boolean) => Promise<void>;
+  onDelete?: (id: number) => Promise<void>;
+  onOpenProfile?: (item: ChatItem) => void;
   avatarVersions?: Record<string, number | null>;
 }) {
   const [open, setOpen] = useState(true);
   const [text, setText] = useState('');
   const [question, setQuestion] = useState(false);
   const [hasNew, setHasNew] = useState(false);
+  const [editingId, setEditingId] = useState<number | null>(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const listRef = useRef<HTMLDivElement | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
   const atBottomRef = useRef(true);
   const lastTopKeyRef = useRef<string | null>(null);
   const lastSendRef = useRef<{ text: string; at: number }>({ text: '', at: 0 });
 
   const shown = items.slice(-MAX_RENDERED);
   const charCount = Array.from(text).length;
+
+  const hasEditableOwn =
+    open &&
+    Boolean(currentUserId) &&
+    shown.some(
+      (it) =>
+        it.userId === currentUserId &&
+        (it.kind === 'comment' || it.kind === 'question') &&
+        nowMs - it.at <= EDIT_WINDOW_MS
+    );
+
+  useEffect(() => {
+    if (!hasEditableOwn) return;
+    const timer = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [hasEditableOwn]);
+
+  useEffect(() => {
+    if (editingId === null) return;
+    const target = items.find((x) => x.id === editingId);
+    if (!target || nowMs - target.at > EDIT_WINDOW_MS) {
+      setEditingId(null);
+      setText('');
+    }
+  }, [items, editingId, nowMs]);
 
   useEffect(() => {
     const el = listRef.current;
@@ -214,9 +261,31 @@ export function LiveChat({
     el.scrollTop = el.scrollHeight;
   };
 
+  const startEdit = (it: ChatItem) => {
+    setNowMs(Date.now());
+    setEditingId(it.id);
+    setText(it.text || '');
+    setQuestion(it.kind === 'question');
+    window.setTimeout(() => inputRef.current?.focus(), 0);
+  };
+
+  const cancelEdit = () => {
+    setEditingId(null);
+    setText('');
+  };
+
   const send = () => {
     const t = text.replace(/\s+/g, ' ').trim();
     if (!t || Array.from(t).length > MAX_CHARS) return;
+
+    if (editingId !== null && onEdit) {
+      const targetId = editingId;
+      setEditingId(null);
+      setText('');
+      void onEdit(targetId, t, question).catch(() => undefined);
+      return;
+    }
+
     const now = Date.now();
     if (lastSendRef.current.text === t && now - lastSendRef.current.at < 120) return;
     lastSendRef.current = { text: t, at: now };
@@ -245,6 +314,8 @@ export function LiveChat({
         @keyframes lcIn{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:translateY(0)}}
         .lc-scroll::-webkit-scrollbar{width:3px}
         .lc-scroll::-webkit-scrollbar-thumb{background:rgba(255,255,255,0.28);border-radius:999px}
+        .lc-avatar-btn:hover{transform:scale(1.1);filter:brightness(1.08)}
+        .lc-act-btn:hover{opacity:1 !important}
       `}</style>
       {open && (
         <div
@@ -257,7 +328,7 @@ export function LiveChat({
             display: 'flex',
             flexDirection: 'column',
             gap: '3px',
-            maxHeight: '96px',
+            maxHeight: '108px',
             overflowY: 'auto',
             pointerEvents: 'auto',
             scrollbarWidth: 'thin',
@@ -275,6 +346,11 @@ export function LiveChat({
                   : null
                 : it.avatarUrl ?? null;
 
+            const isChatPost = it.kind === 'comment' || it.kind === 'question';
+            const isOwn = Boolean(currentUserId && it.userId === currentUserId && isChatPost && it.id > 0);
+            const canEdit = isOwn && nowMs - it.at <= EDIT_WINDOW_MS;
+            const isBeingEdited = editingId !== null && editingId === it.id;
+
             return (
               <div
                 key={it.clientId ?? it.id}
@@ -288,13 +364,37 @@ export function LiveChat({
                   padding: '3px 7px',
                   borderRadius: '10px',
                   borderLeft: d.accent ? `2px solid ${d.accent}` : '2px solid transparent',
+                  outline: isBeingEdited ? '1.5px solid #25F4EE' : undefined,
                   wordBreak: 'break-word',
                   display: 'flex',
                   alignItems: 'flex-start',
                   gap: '5px',
                 }}
               >
-                <ChatAvatar src={resolvedAvatar} name={it.name} fg={palette.fg} />
+                {it.userId && onOpenProfile ? (
+                  <button
+                    type="button"
+                    className="lc-avatar-btn"
+                    aria-label={`View ${it.name}'s profile`}
+                    title={`View ${it.name}'s profile`}
+                    onClick={() => onOpenProfile(it)}
+                    style={{
+                      border: 0,
+                      background: 'transparent',
+                      padding: 0,
+                      margin: 0,
+                      cursor: 'pointer',
+                      flexShrink: 0,
+                      borderRadius: '50%',
+                      display: 'inline-flex',
+                      transition: 'transform 0.12s ease',
+                    }}
+                  >
+                    <ChatAvatar src={resolvedAvatar} name={it.name} fg={palette.fg} />
+                  </button>
+                ) : (
+                  <ChatAvatar src={resolvedAvatar} name={it.name} fg={palette.fg} />
+                )}
                 <span style={{ minWidth: 0, flex: 1 }}>
                   {d.icon && (
                     <span
@@ -312,10 +412,68 @@ export function LiveChat({
                       {d.icon}
                     </span>
                   )}
-                  <span style={{ opacity: it.kind === 'comment' || it.kind === 'question' ? 1 : 0.92 }}>
-                    {d.body}
-                  </span>
+                  <span style={{ opacity: isChatPost ? 1 : 0.92 }}>{d.body}</span>
                 </span>
+                {isOwn && (
+                  <span
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '3px',
+                      flexShrink: 0,
+                      marginLeft: '2px',
+                      marginTop: '1px',
+                    }}
+                  >
+                    {canEdit && onEdit && (
+                      <button
+                        type="button"
+                        className="lc-act-btn"
+                        aria-label="Edit message"
+                        title="Edit & repost (within 1 min)"
+                        onClick={() => startEdit(it)}
+                        style={{
+                          border: 0,
+                          background: 'transparent',
+                          color: palette.fg,
+                          opacity: 0.78,
+                          padding: '1px',
+                          cursor: 'pointer',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                        }}
+                      >
+                        <Pencil size={10.5} strokeWidth={2.3} />
+                      </button>
+                    )}
+                    {onDelete && (
+                      <button
+                        type="button"
+                        className="lc-act-btn"
+                        aria-label="Delete message"
+                        title="Delete message"
+                        onClick={() => {
+                          if (editingId === it.id) cancelEdit();
+                          void onDelete(it.id);
+                        }}
+                        style={{
+                          border: 0,
+                          background: 'transparent',
+                          color: palette.fg,
+                          opacity: 0.78,
+                          padding: '1px',
+                          cursor: 'pointer',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                        }}
+                      >
+                        <Trash2 size={10.5} strokeWidth={2.3} />
+                      </button>
+                    )}
+                  </span>
+                )}
               </div>
             );
           })}
@@ -338,6 +496,41 @@ export function LiveChat({
             }}
           >
             ↓ New
+          </button>
+        </div>
+      )}
+      {open && editingId !== null && (
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '6px',
+            background: 'rgba(13,15,23,0.88)',
+            border: '1px solid rgba(37,244,238,0.45)',
+            color: '#25F4EE',
+            fontSize: '10px',
+            fontWeight: 700,
+            padding: '2px 8px',
+            borderRadius: '8px',
+            pointerEvents: 'auto',
+          }}
+        >
+          <span>✎ Editing message</span>
+          <button
+            type="button"
+            onClick={cancelEdit}
+            style={{
+              border: 0,
+              background: 'transparent',
+              color: '#FFFFFF',
+              fontSize: '10px',
+              fontWeight: 700,
+              cursor: 'pointer',
+              padding: 0,
+            }}
+          >
+            Cancel
           </button>
         </div>
       )}
@@ -364,20 +557,28 @@ export function LiveChat({
         {open && (
           <>
             <input
+              ref={inputRef}
               value={text}
               maxLength={MAX_CHARS}
               onChange={(e) => setText(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === 'Enter') void send();
+                if (e.key === 'Enter') send();
+                if (e.key === 'Escape' && editingId !== null) cancelEdit();
               }}
-              placeholder={question ? 'Ask a question…' : 'Say something…'}
+              placeholder={
+                editingId !== null
+                  ? 'Edit & repost…'
+                  : question
+                    ? 'Ask a question…'
+                    : 'Say something…'
+              }
               aria-label="Live chat message"
               style={{
                 flex: 1,
                 minWidth: 0,
                 height: '28px',
                 borderRadius: '14px',
-                border: '1px solid rgba(255,255,255,0.16)',
+                border: `1px solid ${editingId !== null ? '#25F4EE' : 'rgba(255,255,255,0.16)'}`,
                 background: 'rgba(0,0,0,0.52)',
                 color: '#fff',
                 fontSize: '13px',
@@ -421,7 +622,8 @@ export function LiveChat({
             </button>
             <button
               type="button"
-              aria-label="Send"
+              aria-label={editingId !== null ? 'Repost edited message' : 'Send'}
+              title={editingId !== null ? 'Repost edited message' : 'Send'}
               disabled={!text.trim() || charCount > MAX_CHARS}
               onClick={send}
               style={{
@@ -429,8 +631,8 @@ export function LiveChat({
                 height: '26px',
                 borderRadius: '50%',
                 border: 'none',
-                background: '#FE2C55',
-                color: '#fff',
+                background: editingId !== null ? '#25F4EE' : '#FE2C55',
+                color: editingId !== null ? '#0B0F17' : '#fff',
                 fontSize: '13px',
                 padding: 0,
                 cursor: 'pointer',
@@ -438,7 +640,7 @@ export function LiveChat({
                 opacity: !text.trim() || charCount > MAX_CHARS ? 0.5 : 1,
               }}
             >
-              ➤
+              {editingId !== null ? '✓' : '➤'}
             </button>
           </>
         )}
