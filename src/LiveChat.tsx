@@ -4,6 +4,7 @@ export type ChatKind = 'comment' | 'question' | 'gift' | 'like' | 'follow' | 'jo
 
 export interface ChatItem {
   id: number;
+  clientId?: string;
   at: number;
   kind: ChatKind;
   userId?: string;
@@ -169,20 +170,21 @@ export function LiveChat({
   const [open, setOpen] = useState(true);
   const [text, setText] = useState('');
   const [question, setQuestion] = useState(false);
-  const [busy, setBusy] = useState(false);
   const [hasNew, setHasNew] = useState(false);
   const listRef = useRef<HTMLDivElement | null>(null);
   const atBottomRef = useRef(true);
-  const lastTopIdRef = useRef<number | null>(null);
+  const lastTopKeyRef = useRef<string | null>(null);
+  const lastSendRef = useRef<{ text: string; at: number }>({ text: '', at: 0 });
 
   const shown = items.slice(-MAX_RENDERED);
   const charCount = Array.from(text).length;
 
   useEffect(() => {
     const el = listRef.current;
-    const latestId = shown.length ? shown[shown.length - 1].id : null;
-    const isNewItem = latestId !== null && latestId !== lastTopIdRef.current;
-    lastTopIdRef.current = latestId;
+    const lastItem = shown.length ? shown[shown.length - 1] : null;
+    const latestKey = lastItem ? lastItem.clientId ?? String(lastItem.id) : null;
+    const isNewItem = latestKey !== null && latestKey !== lastTopKeyRef.current;
+    lastTopKeyRef.current = latestKey;
 
     if (!el || !open) return;
     if (atBottomRef.current) {
@@ -212,18 +214,16 @@ export function LiveChat({
     el.scrollTop = el.scrollHeight;
   };
 
-  const send = async () => {
-    const t = text.trim();
-    if (!t || busy || Array.from(t).length > MAX_CHARS) return;
-    setBusy(true);
-    try {
-      await onSend(t, question);
-      setText('');
-    } catch {
-      /* the error toast is shown by the caller; keep the text so the user can retry */
-    } finally {
-      setBusy(false);
-    }
+  const send = () => {
+    const t = text.replace(/\s+/g, ' ').trim();
+    if (!t || Array.from(t).length > MAX_CHARS) return;
+    const now = Date.now();
+    if (lastSendRef.current.text === t && now - lastSendRef.current.at < 120) return;
+    lastSendRef.current = { text: t, at: now };
+    setText('');
+    atBottomRef.current = true;
+    setHasNew(false);
+    void onSend(t, question).catch(() => undefined);
   };
 
   return (
@@ -242,7 +242,7 @@ export function LiveChat({
       }}
     >
       <style>{`
-        @keyframes lcIn{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:translateY(0)}}
+        @keyframes lcIn{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:translateY(0)}}
         .lc-scroll::-webkit-scrollbar{width:3px}
         .lc-scroll::-webkit-scrollbar-thumb{background:rgba(255,255,255,0.28);border-radius:999px}
       `}</style>
@@ -277,10 +277,10 @@ export function LiveChat({
 
             return (
               <div
-                key={it.id}
+                key={it.clientId ?? it.id}
                 style={{
                   marginTop: idx === 0 ? 'auto' : undefined,
-                  animation: 'lcIn 0.28s ease-out',
+                  animation: 'lcIn 0.14s cubic-bezier(0.22, 1, 0.36, 1)',
                   background: palette.bg,
                   color: palette.fg,
                   fontSize: '11.5px',
@@ -422,8 +422,8 @@ export function LiveChat({
             <button
               type="button"
               aria-label="Send"
-              disabled={busy || !text.trim() || charCount > MAX_CHARS}
-              onClick={() => void send()}
+              disabled={!text.trim() || charCount > MAX_CHARS}
+              onClick={send}
               style={{
                 width: '26px',
                 height: '26px',
@@ -435,7 +435,7 @@ export function LiveChat({
                 padding: 0,
                 cursor: 'pointer',
                 flexShrink: 0,
-                opacity: busy || !text.trim() || charCount > MAX_CHARS ? 0.5 : 1,
+                opacity: !text.trim() || charCount > MAX_CHARS ? 0.5 : 1,
               }}
             >
               ➤

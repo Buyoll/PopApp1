@@ -493,6 +493,38 @@ function UserAvatar({
   );
 }
 
+function mergeLiveChatItem(prev: ChatItem[], incoming: ChatItem): ChatItem[] {
+  if (!incoming) return prev;
+  const byId = prev.findIndex((x) => x.id === incoming.id);
+  if (byId >= 0) {
+    const next = prev.slice();
+    next[byId] = { ...incoming, clientId: prev[byId].clientId ?? incoming.clientId };
+    return next;
+  }
+  if (incoming.clientId) {
+    const byClient = prev.findIndex((x) => x.clientId && x.clientId === incoming.clientId);
+    if (byClient >= 0) {
+      const next = prev.slice();
+      next[byClient] = incoming;
+      return next;
+    }
+  }
+  return [...prev, incoming].slice(-40);
+}
+
+function mergeLiveChatList(prev: ChatItem[], serverItems: ChatItem[]): ChatItem[] {
+  let merged = serverItems.slice(-40);
+  for (const item of prev) {
+    if (item.id < 0 && item.clientId) {
+      const confirmed = merged.some((s) => s.clientId === item.clientId);
+      if (!confirmed) {
+        merged = [...merged, item].slice(-40);
+      }
+    }
+  }
+  return merged;
+}
+
 export default function App() {
   const [token, setToken] = useState<string | null>(null);
   const [user, setUser] = useState<UserSession | null>(null);
@@ -715,6 +747,7 @@ export default function App() {
   const chatModalProviderRef = useRef<Provider | null>(chatModalProvider);
   const myProviderIdRef = useRef<number | null>(null);
   const tokenRef = useRef<string | null>(token);
+  const optimisticChatSeqRef = useRef(0);
 
   useEffect(() => {
     stageRef.current = stage;
@@ -906,6 +939,13 @@ export default function App() {
     socket.on('connect', () => {
       if (tokenRef.current) {
         socket.emit('auth', { token: tokenRef.current });
+        apiFetch<{ items: ChatItem[] }>('/api/livechat')
+          .then((r) => {
+            if (Array.isArray(r.items)) {
+              setLiveChatItems((prev) => mergeLiveChatList(prev, r.items));
+            }
+          })
+          .catch(() => undefined);
       }
     });
 
@@ -917,9 +957,7 @@ export default function App() {
       try {
         if (msg.type === 'livechat:item') {
           const item = msg.data as ChatItem;
-          setLiveChatItems((prev) =>
-            prev.some((x) => x.id === item.id) ? prev : [...prev, item].slice(-40)
-          );
+          setLiveChatItems((prev) => mergeLiveChatItem(prev, item));
           return;
         }
         if (msg.type === 'map:changed') {
@@ -2865,7 +2903,7 @@ export default function App() {
     let live = true;
     apiFetch<{ items: ChatItem[] }>('/api/livechat')
       .then((r) => {
-        if (live) setLiveChatItems(r.items || []);
+        if (live) setLiveChatItems((prev) => mergeLiveChatList(prev, r.items || []));
       })
       .catch(() => undefined);
     return () => {
@@ -2875,12 +2913,44 @@ export default function App() {
 
   const sendLiveChat = useCallback(
     async (text: string, isQuestion: boolean) => {
+      const cleanText = text.replace(/\s+/g, ' ').trim();
+      if (!cleanText) return;
+      const currentUser = userRef.current;
+      const seq = ++optimisticChatSeqRef.current;
+      const clientId = `lc_${Date.now()}_${seq}`;
+      const optimisticName = !currentUser
+        ? 'Guest'
+        : currentUser.isGuest
+          ? 'Guest'
+          : currentUser.role === 'public' && (currentUser.discreet || currentUser.invisible)
+            ? 'Someone'
+            : String(currentUser.name || 'Someone').slice(0, 40);
+
+      const optimisticItem: ChatItem = {
+        id: -(Date.now() * 1000 + (seq % 1000)),
+        clientId,
+        at: Date.now(),
+        kind: isQuestion ? 'question' : 'comment',
+        userId: currentUser?.id,
+        avatarUrl: currentUser?.avatarUrl ?? null,
+        name: optimisticName,
+        text: cleanText,
+      };
+      setLiveChatItems((prev) => [...prev, optimisticItem].slice(-40));
+
       try {
-        await apiFetch('/api/livechat/comment', {
-          method: 'POST',
-          body: JSON.stringify({ text, question: isQuestion }),
-        });
+        const res = await apiFetch<{ ok: boolean; id?: number; item?: ChatItem }>(
+          '/api/livechat/comment',
+          {
+            method: 'POST',
+            body: JSON.stringify({ text: cleanText, question: isQuestion, clientId }),
+          }
+        );
+        if (res?.item) {
+          setLiveChatItems((prev) => mergeLiveChatItem(prev, res.item!));
+        }
       } catch (err) {
+        setLiveChatItems((prev) => prev.filter((x) => x.clientId !== clientId));
         toast(err instanceof Error ? err.message : 'Could not send');
         throw err;
       }

@@ -1112,14 +1112,14 @@ function chatCooldownOk(kind, userId, targetId, ms) {
   return true;
 }
 
-// Spam protection for typed comments / questions
+// Spam protection for typed comments / questions (allows rapid TikTok-style chat while blocking floods)
 function chatTextAllowed(userId, text) {
   const now = Date.now();
   const st = chatRate.get(userId) || { times: [], lastText: '', lastTextAt: 0 };
   st.times = st.times.filter((t) => now - t < 10000);
-  if (st.times.length && now - st.times[st.times.length - 1] < 1000) return 'Slow down a little';
-  if (st.times.length >= 5) return 'You are sending too fast. Wait a few seconds.';
-  if (st.lastText === text && now - st.lastTextAt < 15000) return 'Duplicate message';
+  if (st.times.length && now - st.times[st.times.length - 1] < 120) return 'Slow down a little';
+  if (st.times.length >= 12) return 'You are sending too fast. Wait a few seconds.';
+  if (st.lastText === text && now - st.lastTextAt < 1500) return 'Duplicate message';
   st.times.push(now);
   st.lastText = text;
   st.lastTextAt = now;
@@ -1189,13 +1189,18 @@ app.post('/api/livechat/comment', requireAuth, (req, res) => {
     res.status(429).json({ error: blocked });
     return;
   }
+  const clientId =
+    typeof req.body?.clientId === 'string' && req.body.clientId.length > 0 && req.body.clientId.length <= 64
+      ? req.body.clientId
+      : undefined;
   const item = pushChat({
     kind: req.body?.question ? 'question' : 'comment',
     userId: req.session.userId,
     name: u ? (u.isGuest ? 'Guest' : chatDisplayName(u)) : 'Guest',
     text,
+    ...(clientId ? { clientId } : {}),
   });
-  res.status(201).json({ ok: true, id: item?.id });
+  res.status(201).json({ ok: true, id: item?.id, item });
 });
 
 app.get('/api/public/map/status', requireAuth, (req, res) => {
