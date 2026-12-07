@@ -237,9 +237,9 @@ export function AgencyForm({
     setLn: (v: string) => void,
     extra?: React.ReactNode
   ) => (
-    <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
-      <input className="pop-input" placeholder="Latitude" inputMode="decimal" value={la} onChange={(e) => setLa(e.target.value)} />
-      <input className="pop-input" placeholder="Longitude" inputMode="decimal" value={ln} onChange={(e) => setLn(e.target.value)} />
+    <div style={{ display: 'flex', gap: '6px', alignItems: 'center', marginTop: '6px' }}>
+      <input className="pop-input mono" style={{ marginTop: 0 }} placeholder="Latitude" inputMode="decimal" value={la} onChange={(e) => setLa(e.target.value)} />
+      <input className="pop-input mono" style={{ marginTop: 0 }} placeholder="Longitude" inputMode="decimal" value={ln} onChange={(e) => setLn(e.target.value)} />
       <button type="button" className="chip" title="Use my current location" onClick={() => useMyLocation((a, b) => { setLa(a); setLn(b); })}>
         📍
       </button>
@@ -250,72 +250,90 @@ export function AgencyForm({
   return (
     <div className="pop-modal-backdrop" role="dialog" aria-modal="true" aria-label="Agency form">
       <div className="pop-modal" style={{ maxHeight: '92vh', overflowY: 'auto' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <h1 style={{ margin: 0 }}>{mode === 'register' ? 'Register Agency' : 'Edit Agency'}</h1>
-          <button type="button" className="chip" onClick={onClose} aria-label="Close">×</button>
+        <div className="modal-head">
+          <div>
+            <div className="dash-kicker">Agency Setup</div>
+            <h1 style={{ margin: 0 }}>{mode === 'register' ? 'Register Agency' : 'Edit Agency'}</h1>
+          </div>
+          <button type="button" className="chip" style={{ minHeight: '32px', padding: '4px 10px' }} onClick={onClose} aria-label="Close">×</button>
         </div>
+
         {mode === 'register' && (
-          <div className="mut" style={{ margin: '6px 0 10px' }}>
-            Agency subscription is KES 750 per month, paid from your private wallet after an admin-approved M-Pesa deposit.
+          <div className="alert-card info" style={{ marginTop: 0 }}>
+            <div className="mut" style={{ color: 'var(--ink)' }}>
+              Agency subscription is <b className="tabular">KES 750/mo</b>, paid from your private wallet after an admin-approved M-Pesa deposit.
+            </div>
           </div>
         )}
-        <input className="pop-input" placeholder="Agency name" value={name} onChange={(e) => setName(e.target.value)} />
-        <textarea
-          className="pop-input"
-          placeholder="What does your agency do?"
-          rows={3}
-          maxLength={500}
-          value={description}
-          onChange={(e) => setDescription(e.target.value)}
-        />
-        <div className="grid" style={{ marginTop: 0 }}>
-          <input className="pop-input" placeholder="Country" value={country} onChange={(e) => setCountry(e.target.value)} />
-          <input className="pop-input" placeholder="State / County" value={stateName} onChange={(e) => setStateName(e.target.value)} />
+
+        <div className="form-section">
+          <div className="form-section-title">Agency Identity</div>
+          <input className="pop-input" style={{ marginTop: '4px' }} placeholder="Agency name" value={name} onChange={(e) => setName(e.target.value)} />
+          <textarea
+            className="pop-textarea"
+            placeholder="What does your agency do?"
+            rows={3}
+            maxLength={500}
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+          />
         </div>
-        <input className="pop-input" placeholder="City" value={city} onChange={(e) => setCity(e.target.value)} />
-        <input className="pop-input" placeholder="Exact physical location (street, building, floor)" value={address} onChange={(e) => setAddress(e.target.value)} />
 
-        <div className="mut" style={{ marginTop: '8px' }}>Main branch GPS</div>
-        {coordRow(lat, lng, setLat, setLng)}
-
-        <div className="mut" style={{ marginTop: '10px' }}>Additional branches (max 10)</div>
-        {branches.map((b, i) => (
-          <div key={i} style={{ border: '1px solid var(--line)', borderRadius: '12px', padding: '8px', marginTop: '6px' }}>
-            <input
-              className="pop-input"
-              placeholder={`Branch ${i + 1} name`}
-              value={b.label}
-              onChange={(e) => setBranches((prev) => prev.map((x, j) => (j === i ? { ...x, label: e.target.value } : x)))}
-            />
-            {coordRow(
-              b.lat,
-              b.lng,
-              (v) => setBranches((prev) => prev.map((x, j) => (j === i ? { ...x, lat: v } : x))),
-              (v) => setBranches((prev) => prev.map((x, j) => (j === i ? { ...x, lng: v } : x))),
-              <button type="button" className="chip" aria-label="Remove branch" onClick={() => setBranches((prev) => prev.filter((_, j) => j !== i))}>
-                🗑
-              </button>
-            )}
+        <div className="form-section">
+          <div className="form-section-title">Location &amp; Branches</div>
+          <div className="grid" style={{ marginTop: '4px' }}>
+            <input className="pop-input" style={{ marginTop: 0 }} placeholder="Country" value={country} onChange={(e) => setCountry(e.target.value)} />
+            <input className="pop-input" style={{ marginTop: 0 }} placeholder="State / County" value={stateName} onChange={(e) => setStateName(e.target.value)} />
           </div>
-        ))}
-        {branches.length < 10 && (
-          <button type="button" className="btn ghost sm" style={{ marginTop: '6px' }} onClick={() => setBranches((prev) => [...prev, { label: '', lat: '', lng: '' }])}>
-            + Add branch
-          </button>
-        )}
+          <input className="pop-input" placeholder="City" value={city} onChange={(e) => setCity(e.target.value)} />
+          <input className="pop-input" placeholder="Exact physical location (street, building, floor)" value={address} onChange={(e) => setAddress(e.target.value)} />
 
-        <div className="grid" style={{ marginTop: '10px' }}>
-          <input className="pop-input" placeholder="Telephone" inputMode="tel" value={phone} onChange={(e) => setPhone(e.target.value)} />
-          <input className="pop-input" placeholder="WhatsApp number" inputMode="tel" value={whatsapp} onChange={(e) => setWhatsapp(e.target.value)} />
+          <div className="mut" style={{ marginTop: '10px', fontWeight: 600 }}>Main branch GPS</div>
+          {coordRow(lat, lng, setLat, setLng)}
+
+          <div className="mut" style={{ marginTop: '10px', fontWeight: 600 }}>Additional branches (max 10)</div>
+          {branches.map((b, i) => (
+            <div key={i} style={{ border: '1px solid rgba(255,255,255,0.08)', borderRadius: '12px', padding: '10px', marginTop: '6px', background: 'rgba(1,1,1,0.25)' }}>
+              <input
+                className="pop-input"
+                style={{ marginTop: 0 }}
+                placeholder={`Branch ${i + 1} name`}
+                value={b.label}
+                onChange={(e) => setBranches((prev) => prev.map((x, j) => (j === i ? { ...x, label: e.target.value } : x)))}
+              />
+              {coordRow(
+                b.lat,
+                b.lng,
+                (v) => setBranches((prev) => prev.map((x, j) => (j === i ? { ...x, lat: v } : x))),
+                (v) => setBranches((prev) => prev.map((x, j) => (j === i ? { ...x, lng: v } : x))),
+                <button type="button" className="chip" aria-label="Remove branch" onClick={() => setBranches((prev) => prev.filter((_, j) => j !== i))}>
+                  🗑
+                </button>
+              )}
+            </div>
+          ))}
+          {branches.length < 10 && (
+            <button type="button" className="btn ghost sm" style={{ marginTop: '8px' }} onClick={() => setBranches((prev) => [...prev, { label: '', lat: '', lng: '' }])}>
+              + Add branch
+            </button>
+          )}
         </div>
 
-        <div className="mut" style={{ marginTop: '8px' }}>Advert thumbnail (auto-resized to a small image)</div>
-        {thumbnail && (
-          <img src={thumbnail} alt="Advert thumbnail preview" style={{ width: '96px', height: '96px', objectFit: 'cover', borderRadius: '12px', margin: '6px 0', display: 'block' }} />
-        )}
-        <input type="file" accept="image/*" onChange={pickImage} style={{ margin: '4px 0 10px' }} />
+        <div className="form-section">
+          <div className="form-section-title">Contacts &amp; Advert Thumbnail</div>
+          <div className="grid" style={{ marginTop: '4px' }}>
+            <input className="pop-input" style={{ marginTop: 0 }} placeholder="Telephone" inputMode="tel" value={phone} onChange={(e) => setPhone(e.target.value)} />
+            <input className="pop-input" style={{ marginTop: 0 }} placeholder="WhatsApp number" inputMode="tel" value={whatsapp} onChange={(e) => setWhatsapp(e.target.value)} />
+          </div>
 
-        <button type="button" className="btn" disabled={busy} onClick={submit}>
+          <div className="mut" style={{ marginTop: '10px' }}>Advert thumbnail (auto-resized to a small image)</div>
+          {thumbnail && (
+            <img src={thumbnail} alt="Advert thumbnail preview" style={{ width: '96px', height: '96px', objectFit: 'cover', borderRadius: '12px', margin: '8px 0 4px', display: 'block', border: '1px solid rgba(255,255,255,0.12)' }} />
+          )}
+          <input type="file" accept="image/*" onChange={pickImage} style={{ margin: '6px 0 2px', fontSize: '12.5px', color: 'var(--mut)' }} />
+        </div>
+
+        <button type="button" className="btn" style={{ marginTop: '12px' }} disabled={busy} onClick={submit}>
           {busy ? 'Saving…' : mode === 'register' ? 'Register Agency' : 'Save changes'}
         </button>
       </div>
@@ -360,9 +378,9 @@ export function AgencyCardModal({
       }}
     >
       <div className="pop-modal" style={{ maxHeight: '90vh', overflowY: 'auto' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+        <div className="modal-head">
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <span className="badge-tag" style={{ background: BLUE, color: '#fff', border: '1px solid #fff' }}>
+            <span className="badge-tag" style={{ background: BLUE, color: '#fff', border: '1px solid rgba(255,255,255,0.35)' }}>
               ● Agency
             </span>
             {onToggleStar ? (
@@ -393,7 +411,7 @@ export function AgencyCardModal({
           style={{
             display: 'flex',
             gap: '12px',
-            marginTop: '10px',
+            alignItems: 'flex-start',
             width: '100%',
             textAlign: 'left',
             background: 'transparent',
@@ -408,36 +426,36 @@ export function AgencyCardModal({
               src={agency.thumbnail}
               alt={`${agency.name} advert`}
               loading="lazy"
-              style={{ width: '84px', height: '84px', objectFit: 'cover', borderRadius: '12px', flexShrink: 0 }}
+              style={{ width: '80px', height: '80px', objectFit: 'cover', borderRadius: '14px', flexShrink: 0, border: '1px solid rgba(255,255,255,0.1)' }}
             />
           )}
           <span style={{ minWidth: 0, display: 'block' }}>
-            <b style={{ fontSize: '17px', display: 'block' }}>{agency.name}</b>
+            <b style={{ fontSize: '17px', display: 'block', letterSpacing: '-0.01em' }}>{agency.name}</b>
             <span className="mut" style={{ display: 'block', marginTop: '2px' }}>
               📍 {physicalLocation || `${agency.city}, ${agency.country}`}
             </span>
-            <span style={{ marginTop: '4px', display: 'block', fontSize: '13px', lineHeight: 1.4 }}>
+            <span style={{ marginTop: '5px', display: 'block', fontSize: '13px', lineHeight: 1.45, color: 'rgba(255,255,255,0.88)' }}>
               {summaryText}
             </span>
           </span>
         </button>
 
-        <div className="card" style={{ marginTop: '10px' }}>
-          <div className="mut">Physical location</div>
+        <div className="card" style={{ marginTop: '12px' }}>
+          <div className="dash-kicker">Physical location</div>
           <div style={{ fontSize: '13px', marginTop: '2px' }}>
             {physicalLocation || `${agency.city}, ${agency.country}`}
           </div>
-          <div className="mut" style={{ marginTop: '6px' }}>Contact &amp; WhatsApp</div>
-          <div style={{ fontSize: '13px', marginTop: '2px' }}>
+          <div className="dash-kicker" style={{ marginTop: '10px' }}>Contact &amp; WhatsApp</div>
+          <div className="tabular" style={{ fontSize: '13px', marginTop: '2px' }}>
             📞 {agency.phone} · 💬 {agency.whatsapp}
           </div>
         </div>
 
-        <div style={{ display: 'grid', gridTemplateColumns: onChat ? '1fr 1fr 1fr' : '1fr 1fr', gap: '8px', marginTop: '10px' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: onChat ? '1fr 1fr 1fr' : '1fr 1fr', gap: '8px', marginTop: '12px' }}>
           <a
             className="btn sm"
             href={safeTel}
-            style={{ textAlign: 'center', textDecoration: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', marginTop: 0 }}
+            style={{ textDecoration: 'none', marginTop: 0 }}
           >
             📞 Call
           </a>
@@ -446,7 +464,7 @@ export function AgencyCardModal({
             href={safeWa}
             target="_blank"
             rel="noopener noreferrer"
-            style={{ textAlign: 'center', textDecoration: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', marginTop: 0 }}
+            style={{ textDecoration: 'none', marginTop: 0 }}
           >
             💬 WhatsApp
           </a>
@@ -466,7 +484,7 @@ export function AgencyCardModal({
           <button
             type="button"
             className="btn sm"
-            style={{ marginTop: '8px' }}
+            style={{ marginTop: '8px', background: BLUE, color: '#fff' }}
             onClick={() => onVisitProfile(agency)}
           >
             Visit agency profile ›
@@ -513,7 +531,7 @@ export function AgencyProfileModal({
       }}
     >
       <div className="pop-modal" style={{ maxHeight: '92vh', overflowY: 'auto' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+        <div className="modal-head">
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
             {onBack && (
               <button
@@ -525,7 +543,7 @@ export function AgencyProfileModal({
                 ‹ Back
               </button>
             )}
-            <span className="badge-tag" style={{ background: BLUE, color: '#fff', border: '1px solid #fff' }}>
+            <span className="badge-tag" style={{ background: BLUE, color: '#fff', border: '1px solid rgba(255,255,255,0.35)' }}>
               ● Agency Profile
             </span>
             {onToggleStar ? (
@@ -550,12 +568,12 @@ export function AgencyProfileModal({
           </button>
         </div>
 
-        <div style={{ display: 'flex', gap: '12px', alignItems: 'center', marginTop: '12px' }}>
+        <div style={{ display: 'flex', gap: '12px', alignItems: 'center' }}>
           {agency.thumbnail ? (
             <img
               src={agency.thumbnail}
               alt={agency.name}
-              style={{ width: '92px', height: '92px', objectFit: 'cover', borderRadius: '14px', flexShrink: 0 }}
+              style={{ width: '84px', height: '84px', objectFit: 'cover', borderRadius: '14px', flexShrink: 0, border: '1px solid rgba(255,255,255,0.12)' }}
             />
           ) : (
             <div className="av" style={{ width: '64px', height: '64px', background: BLUE, color: '#fff', fontSize: '20px' }}>
@@ -571,31 +589,41 @@ export function AgencyProfileModal({
         </div>
 
         <div className="card" style={{ marginTop: '12px' }}>
-          <div className="mut">About this agency</div>
-          <div style={{ marginTop: '4px', lineHeight: 1.5 }}>{agency.description}</div>
+          <div className="dash-kicker">About this agency</div>
+          <div style={{ marginTop: '4px', lineHeight: 1.5, fontSize: '13.5px' }}>{agency.description}</div>
         </div>
 
         <div className="card" style={{ marginTop: '8px' }}>
-          <div className="mut">Physical location</div>
-          <div style={{ marginTop: '4px' }}>{physicalLocation || `${agency.city}, ${agency.country}`}</div>
-          <div className="mut" style={{ marginTop: '8px' }}>Telephone</div>
-          <div style={{ marginTop: '2px' }}>📞 {agency.phone}</div>
-          <div className="mut" style={{ marginTop: '8px' }}>WhatsApp</div>
-          <div style={{ marginTop: '2px' }}>💬 {agency.whatsapp}</div>
+          <div className="dash-kicker">Physical location</div>
+          <div style={{ marginTop: '3px', fontSize: '13.5px' }}>{physicalLocation || `${agency.city}, ${agency.country}`}</div>
+          <div className="grid" style={{ marginTop: '10px' }}>
+            <div>
+              <div className="dash-kicker">Telephone</div>
+              <div className="tabular" style={{ fontSize: '13px' }}>📞 {agency.phone}</div>
+            </div>
+            <div>
+              <div className="dash-kicker">WhatsApp</div>
+              <div className="tabular" style={{ fontSize: '13px' }}>💬 {agency.whatsapp}</div>
+            </div>
+          </div>
         </div>
 
         <div className="card" style={{ marginTop: '8px' }}>
-          <div className="mut">Branches &amp; Map Locations</div>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '6px' }}>
-            <span>Main branch · {agency.lat.toFixed(5)}, {agency.lng.toFixed(5)}</span>
-            <a href={mapLink(agency.lat, agency.lng)} target="_blank" rel="noopener noreferrer" style={{ fontSize: '12px' }}>
+          <div className="dash-kicker">Branches &amp; Map Locations</div>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '6px', paddingBottom: agency.branches.length ? '6px' : 0, borderBottom: agency.branches.length ? '1px solid rgba(255,255,255,0.06)' : 0 }}>
+            <span style={{ fontSize: '13px' }}>
+              Main branch · <span className="mono mut">{agency.lat.toFixed(5)}, {agency.lng.toFixed(5)}</span>
+            </span>
+            <a href={mapLink(agency.lat, agency.lng)} target="_blank" rel="noopener noreferrer" className="chip" style={{ minHeight: '28px', padding: '2px 10px', fontSize: '11.5px', textDecoration: 'none' }}>
               Map ↗
             </a>
           </div>
           {agency.branches.map((b, i) => (
-            <div key={i} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '4px' }}>
-              <span>{b.label} · {b.lat.toFixed(5)}, {b.lng.toFixed(5)}</span>
-              <a href={mapLink(b.lat, b.lng)} target="_blank" rel="noopener noreferrer" style={{ fontSize: '12px' }}>
+            <div key={i} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '6px' }}>
+              <span style={{ fontSize: '13px' }}>
+                {b.label} · <span className="mono mut">{b.lat.toFixed(5)}, {b.lng.toFixed(5)}</span>
+              </span>
+              <a href={mapLink(b.lat, b.lng)} target="_blank" rel="noopener noreferrer" className="chip" style={{ minHeight: '28px', padding: '2px 10px', fontSize: '11.5px', textDecoration: 'none' }}>
                 Map ↗
               </a>
             </div>
@@ -606,7 +634,7 @@ export function AgencyProfileModal({
           <a
             className="btn sm"
             href={safeTel}
-            style={{ textAlign: 'center', textDecoration: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', marginTop: 0 }}
+            style={{ textDecoration: 'none', marginTop: 0 }}
           >
             📞 Call
           </a>
@@ -615,7 +643,7 @@ export function AgencyProfileModal({
             href={safeWa}
             target="_blank"
             rel="noopener noreferrer"
-            style={{ textAlign: 'center', textDecoration: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', marginTop: 0 }}
+            style={{ textDecoration: 'none', marginTop: 0 }}
           >
             💬 WhatsApp
           </a>
@@ -652,11 +680,18 @@ export function AgencyList({
   return (
     <div className="pop-modal-backdrop" role="dialog" aria-modal="true" aria-label="Agency directory">
       <div className="pop-modal" style={{ maxHeight: '90vh', overflowY: 'auto' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <h1 style={{ margin: 0 }}>Agency</h1>
-          <button type="button" className="chip" onClick={onClose} aria-label="Close">×</button>
+        <div className="modal-head">
+          <div>
+            <div className="dash-kicker">Verified Directory</div>
+            <h1 style={{ margin: 0 }}>Agency ({agencies.length})</h1>
+          </div>
+          <button type="button" className="chip" style={{ minHeight: '32px', padding: '4px 10px' }} onClick={onClose} aria-label="Close">×</button>
         </div>
-        {agencies.length === 0 && <div className="mut" style={{ marginTop: '10px' }}>No agencies are advertising right now.</div>}
+        {agencies.length === 0 && (
+          <div className="card" style={{ textAlign: 'center' }}>
+            <div className="mut">No agencies are advertising right now.</div>
+          </div>
+        )}
         {agencies.map((a) => (
           <div
             key={a.id}
@@ -665,20 +700,20 @@ export function AgencyList({
           >
             <button
               type="button"
-              style={{ display: 'flex', gap: '10px', width: '100%', textAlign: 'left', background: 'transparent', border: 0, color: 'inherit', padding: 0, cursor: 'pointer' }}
+              style={{ display: 'flex', gap: '12px', width: '100%', textAlign: 'left', background: 'transparent', border: 0, color: 'inherit', padding: 0, cursor: 'pointer' }}
               onClick={() => onOpen(a.id)}
             >
-              {a.thumbnail && <img src={a.thumbnail} alt="" loading="lazy" style={{ width: '56px', height: '56px', objectFit: 'cover', borderRadius: '10px', flexShrink: 0 }} />}
+              {a.thumbnail && <img src={a.thumbnail} alt="" loading="lazy" style={{ width: '58px', height: '58px', objectFit: 'cover', borderRadius: '12px', flexShrink: 0, border: '1px solid rgba(255,255,255,0.1)' }} />}
               <span style={{ minWidth: 0 }}>
-                <b>{a.name}</b>
-                <span className="mut" style={{ display: 'block' }}>{a.address ? `${a.address}, ` : ''}{a.city}, {a.country}</span>
-                <span style={{ display: 'block', fontSize: '13px', marginTop: '2px' }}>{a.description.slice(0, 80)}{a.description.length > 80 ? '…' : ''}</span>
-                <span className="mut" style={{ display: 'block', marginTop: '2px' }}>📞 {a.phone}</span>
+                <b style={{ fontSize: '15px' }}>{a.name}</b>
+                <span className="mut" style={{ display: 'block', marginTop: '2px' }}>{a.address ? `${a.address}, ` : ''}{a.city}, {a.country}</span>
+                <span style={{ display: 'block', fontSize: '12.5px', marginTop: '3px', color: 'rgba(255,255,255,0.86)' }}>{a.description.slice(0, 80)}{a.description.length > 80 ? '…' : ''}</span>
+                <span className="mut tabular" style={{ display: 'block', marginTop: '3px' }}>📞 {a.phone}</span>
               </span>
             </button>
-            <div style={{ display: 'grid', gridTemplateColumns: onChat ? '1fr 1fr 1fr' : '1fr 1fr', gap: '8px', marginTop: '8px' }}>
-              <a className="btn sm" href={telHref(a.phone)} style={{ textAlign: 'center', textDecoration: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', marginTop: 0 }}>📞 Call</a>
-              <a className="btn ghost sm" href={waLink(a.whatsapp)} target="_blank" rel="noopener noreferrer" style={{ textAlign: 'center', textDecoration: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', marginTop: 0 }}>💬 WhatsApp</a>
+            <div style={{ display: 'grid', gridTemplateColumns: onChat ? '1fr 1fr 1fr' : '1fr 1fr', gap: '8px', marginTop: '10px' }}>
+              <a className="btn sm" href={telHref(a.phone)} style={{ textDecoration: 'none', marginTop: 0 }}>📞 Call</a>
+              <a className="btn ghost sm" href={waLink(a.whatsapp)} target="_blank" rel="noopener noreferrer" style={{ textDecoration: 'none', marginTop: 0 }}>💬 WhatsApp</a>
               {onChat && (
                 <button type="button" className="btn ghost sm" style={{ marginTop: 0 }} onClick={() => onChat(a)}>
                   ✉️ Chat
@@ -750,32 +785,40 @@ export function AgencyOwnerPanel({
 
   return (
     <>
-      <div className="row" style={{ border: 0, padding: 0 }}>
+      <div className="dash-header">
         <div className="grow">
-          <h1>{name}</h1>
+          <div className="dash-kicker">Agency Workspace</div>
+          <h1 style={{ margin: 0 }}>{name}</h1>
           <div className="mut">Agency dashboard</div>
         </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
           <StarSummaryBadge count={starCount ?? 0} />
-          <span className="badge-tag" style={{ background: BLUE, color: '#fff', border: '1px solid #fff' }}>● Agency</span>
+          <span className="badge-tag" style={{ background: BLUE, color: '#fff', border: '1px solid rgba(255,255,255,0.35)' }}>● Agency</span>
         </div>
       </div>
-      <div className="card" style={{ marginTop: '8px' }}>
-        <div className="mut">Status</div>
-        <b style={{ color: agency.published ? 'var(--ok)' : 'var(--warn)' }}>{statusText}</b>
-        <div className="mut" style={{ marginTop: '6px' }}>
-          Subscription: {subscribed ? `active · ${daysLeft} days left` : 'inactive'} · Wallet: KES {balance}
+
+      <div className={`alert-card ${agency.published ? 'ok' : 'warn'}`} style={{ marginTop: 0 }}>
+        <div className="dash-kicker">Status</div>
+        <b style={{ color: agency.published ? 'var(--ok)' : 'var(--warn)', fontSize: '13.5px' }}>{statusText}</b>
+        <div className="grid" style={{ marginTop: '10px' }}>
+          <div className="stat-card" style={{ padding: '8px 10px' }}>
+            <div className="mut">Subscription</div>
+            <div className="big" style={{ fontSize: '15px', color: subscribed ? 'var(--ok)' : 'var(--warn)' }}>
+              {subscribed ? `${daysLeft}d left` : 'Inactive'}
+            </div>
+          </div>
+          <div className="stat-card" style={{ padding: '8px 10px' }}>
+            <div className="mut">Private Wallet</div>
+            <div className="big" style={{ fontSize: '15px' }}>KES {balance.toLocaleString()}</div>
+          </div>
         </div>
       </div>
+
       {subscribed && onPost && (
         <div
-          className="card"
-          style={{
-            marginTop: '10px',
-            border: agency.posted ? '1px solid var(--ok)' : `1px solid ${BLUE}`,
-          }}
+          className={`alert-card ${agency.posted ? 'ok' : 'info'}`}
         >
-          <b style={{ color: agency.posted ? 'var(--ok)' : '#60A5FA' }}>
+          <b style={{ color: agency.posted ? 'var(--ok)' : '#60A5FA', fontSize: '13.5px' }}>
             {agency.posted ? 'Posted to Service Provider List & Map ✓' : 'Final Step: POST to Service Provider List & Map'}
           </b>
           <div className="mut" style={{ marginTop: '4px' }}>
@@ -786,63 +829,98 @@ export function AgencyOwnerPanel({
           <button
             type="button"
             className="btn sm"
-            style={{ marginTop: '8px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px' }}
+            style={{ marginTop: '10px' }}
             onClick={onPost}
           >
             <span aria-hidden="true">📤</span> POST
           </button>
         </div>
       )}
+
       <div className="grid">
         {onWallet && <button className="btn sm" onClick={onWallet}>Wallet · Deposit · Subscribe</button>}
         <button className="btn ghost sm" onClick={onEdit}>Edit agency &amp; branches</button>
       </div>
+
       <div className="card" style={{ marginTop: '10px' }}>
-        {agency.thumbnail && (
-          <img
-            src={agency.thumbnail}
-            alt={`${name} advert thumbnail`}
-            style={{ width: '72px', height: '72px', objectFit: 'cover', borderRadius: '10px', marginBottom: '8px', display: 'block' }}
-          />
-        )}
-        <div className="mut">Contacts</div>
-        <div>📞 {agency.phone} · 💬 {agency.whatsapp}</div>
-        <div className="mut" style={{ marginTop: '6px' }}>Locations</div>
-        <div>Main · {agency.lat.toFixed(5)}, {agency.lng.toFixed(5)}</div>
+        <div style={{ display: 'flex', gap: '12px', alignItems: 'center' }}>
+          {agency.thumbnail && (
+            <img
+              src={agency.thumbnail}
+              alt={`${name} advert thumbnail`}
+              style={{ width: '64px', height: '64px', objectFit: 'cover', borderRadius: '12px', flexShrink: 0, border: '1px solid rgba(255,255,255,0.1)' }}
+            />
+          )}
+          <div className="grow">
+            <div className="dash-kicker">Contacts</div>
+            <div className="tabular" style={{ fontSize: '13.5px' }}>📞 {agency.phone} · 💬 {agency.whatsapp}</div>
+          </div>
+        </div>
+        <div className="dash-kicker" style={{ marginTop: '10px' }}>Locations</div>
+        <div style={{ fontSize: '13px', marginTop: '2px' }}>
+          Main · <span className="mono mut">{agency.lat.toFixed(5)}, {agency.lng.toFixed(5)}</span>
+        </div>
         {agency.branches.map((b, i) => (
-          <div key={i}>{b.label} · {b.lat.toFixed(5)}, {b.lng.toFixed(5)}</div>
+          <div key={i} style={{ fontSize: '13px', marginTop: '3px' }}>
+            {b.label} · <span className="mono mut">{b.lat.toFixed(5)}, {b.lng.toFixed(5)}</span>
+          </div>
         ))}
       </div>
+
       {inbox && onReplyChat && (
         <>
-          <h1 style={{ marginTop: '14px', fontSize: '16px' }}>Incoming chats ({inbox.length})</h1>
-          {inbox.length === 0 && <div className="mut">No messages yet. Public users and service providers can chat you from the map pin or profile.</div>}
-          {inbox.map((t) => (
-            <div key={t.userId} className="row" style={{ borderBottom: '1px solid var(--line)' }}>
-              <div className="av">{t.userInitials}</div>
-              <div className="grow">
-                <b>{t.userName}</b>{' '}
-                <span className="mut">· {t.userRole === 'provider' ? 'Service Provider' : 'Public User'}</span>
-                <div className="mut">{t.lastSender === 'p' ? 'You: ' : ''}{t.lastMessage}</div>
-              </div>
-              <button type="button" className="chip on" onClick={() => onReplyChat(t)}>
-                Chat
-              </button>
+          <div className="section-head">
+            <h2>Incoming chats</h2>
+            <span className="section-count">{inbox.length}</span>
+          </div>
+          {inbox.length === 0 ? (
+            <div className="card">
+              <div className="mut">No messages yet. Public users and service providers can chat you from the map pin or profile.</div>
             </div>
-          ))}
+          ) : (
+            <div className="list-group">
+              {inbox.map((t) => (
+                <div key={t.userId} className="row">
+                  <div className="av">{t.userInitials}</div>
+                  <div className="grow">
+                    <b>{t.userName}</b>{' '}
+                    <span className="mut">· {t.userRole === 'provider' ? 'Service Provider' : 'Public User'}</span>
+                    <div className="mut">{t.lastSender === 'p' ? 'You: ' : ''}{t.lastMessage}</div>
+                  </div>
+                  <button type="button" className="chip on" onClick={() => onReplyChat(t)}>
+                    Chat
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
         </>
       )}
-      <h1 style={{ marginTop: '14px', fontSize: '16px' }}>Payment &amp; subscription history</h1>
-      {history.length === 0 && <div className="mut">Nothing yet.</div>}
-      {history.map((h) => (
-        <div key={h.id} className="row" style={{ borderBottom: '1px solid var(--line)' }}>
-          <div className="grow">
-            <b>{ACTION_LABELS[h.action] || h.action}</b>
-            <div className="mut">{fmtDate(h.at)}{h.code ? ` · ${h.code}` : ''}</div>
-          </div>
-          {typeof h.amount === 'number' && <b>KES {h.amount}</b>}
+
+      <div className="section-head">
+        <h2>Payment &amp; subscription history</h2>
+        <span className="section-count">{history.length}</span>
+      </div>
+      {history.length === 0 ? (
+        <div className="card">
+          <div className="mut">Nothing yet.</div>
         </div>
-      ))}
+      ) : (
+        <div className="list-group">
+          {history.map((h) => (
+            <div key={h.id} className="row">
+              <div className="grow">
+                <b>{ACTION_LABELS[h.action] || h.action}</b>
+                <div className="mut tabular">
+                  {fmtDate(h.at)}
+                  {h.code ? <> · <span className="mono">{h.code}</span></> : ''}
+                </div>
+              </div>
+              {typeof h.amount === 'number' && <b className="tabular">KES {h.amount.toLocaleString()}</b>}
+            </div>
+          ))}
+        </div>
+      )}
     </>
   );
 }
@@ -881,46 +959,58 @@ export function AgencyAdminPanel({
 
   return (
     <div style={{ marginTop: '18px' }}>
-      <h1>Agencies ({agencies.length})</h1>
-      <div className="card">
+      <div className="section-head" style={{ marginTop: 0 }}>
+        <h2>Agencies</h2>
+        <span className="section-count">{agencies.length}</span>
+      </div>
+      <div className="stat-card">
         <div className="mut">Agency subscription revenue</div>
-        <b>KES {revenue}</b>
+        <div className="big" style={{ color: 'var(--ok)' }}>KES {revenue.toLocaleString()}</div>
         <div className="mut" style={{ marginTop: '4px' }}>
           Agency M-Pesa deposits appear in the provider deposits list above, labelled “(Agency)”. Approve or decline them there.
         </div>
       </div>
-      {agencies.length === 0 && <div className="mut" style={{ marginTop: '8px' }}>No agencies registered yet.</div>}
+      {agencies.length === 0 && (
+        <div className="card" style={{ marginTop: '8px' }}>
+          <div className="mut">No agencies registered yet.</div>
+        </div>
+      )}
       {agencies.map((a) => (
         <div key={a.id} className="card" style={{ marginTop: '8px' }}>
-          <div style={{ display: 'flex', gap: '10px' }}>
-            {a.thumbnail && <img src={a.thumbnail} alt="" loading="lazy" style={{ width: '48px', height: '48px', objectFit: 'cover', borderRadius: '10px' }} />}
-            <div style={{ minWidth: 0 }}>
-              <b>{a.name}</b>
-              <div className="mut">{a.city}, {a.country} · {a.phone}</div>
-              <div className="mut">
-                {a.approvalStatus.toUpperCase()}
-                {a.blacklisted ? ' · SUSPENDED' : ''} · Wallet KES {a.balance} ·{' '}
+          <div style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
+            {a.thumbnail && <img src={a.thumbnail} alt="" loading="lazy" style={{ width: '48px', height: '48px', objectFit: 'cover', borderRadius: '10px', flexShrink: 0, border: '1px solid rgba(255,255,255,0.1)' }} />}
+            <div style={{ minWidth: 0, flex: 1 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+                <b>{a.name}</b>
+                <span className="badge-tag" style={{ background: a.approvalStatus === 'approved' ? 'rgba(37,244,238,0.12)' : 'rgba(254,44,85,0.12)', color: a.approvalStatus === 'approved' ? 'var(--ok)' : 'var(--warn)', border: '1px solid currentColor' }}>
+                  {a.approvalStatus.toUpperCase()}
+                </span>
+              </div>
+              <div className="mut">{a.city}, {a.country} · <span className="tabular">{a.phone}</span></div>
+              <div className="mut tabular">
+                {a.blacklisted ? 'SUSPENDED · ' : ''}Wallet KES {a.balance.toLocaleString()} ·{' '}
                 {a.subscribed && a.subscriptionExpiresAt ? `Subscribed until ${new Date(a.subscriptionExpiresAt).toLocaleDateString()}` : 'Not subscribed'}
                 {a.pendingDeposits ? ` · ${a.pendingDeposits} pending deposit(s)` : ''}
               </div>
             </div>
           </div>
-          <div className="mut" style={{ marginTop: '6px' }}>
+          <div className="mut" style={{ marginTop: '8px' }}>
             Branches:{' '}
-            <a href={mapLink(a.lat, a.lng)} target="_blank" rel="noopener noreferrer">Main</a>
+            <a href={mapLink(a.lat, a.lng)} target="_blank" rel="noopener noreferrer" style={{ color: '#60A5FA' }}>Main</a>
             {a.branches.map((b, i) => (
-              <span key={i}> · <a href={mapLink(b.lat, b.lng)} target="_blank" rel="noopener noreferrer">{b.label}</a></span>
+              <span key={i}> · <a href={mapLink(b.lat, b.lng)} target="_blank" rel="noopener noreferrer" style={{ color: '#60A5FA' }}>{b.label}</a></span>
             ))}
           </div>
-          <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', marginTop: '8px' }}>
+          <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', marginTop: '10px' }}>
             {a.approvalStatus !== 'approved' && (
-              <button className="btn sm" onClick={() => act(`/api/admin/agencies/${a.id}/review`, { approve: true }, 'Agency approved')}>Approve</button>
+              <button className="btn sm" style={{ flex: 1 }} onClick={() => act(`/api/admin/agencies/${a.id}/review`, { approve: true }, 'Agency approved')}>Approve</button>
             )}
             {a.approvalStatus !== 'rejected' && (
-              <button className="btn ghost sm" onClick={() => act(`/api/admin/agencies/${a.id}/review`, { approve: false }, 'Agency rejected')}>Reject</button>
+              <button className="btn ghost sm" style={{ flex: 1 }} onClick={() => act(`/api/admin/agencies/${a.id}/review`, { approve: false }, 'Agency rejected')}>Reject</button>
             )}
             <button
               className="btn ghost sm"
+              style={{ flex: 1 }}
               onClick={() => act(`/api/admin/providers/${a.id}/blacklist`, { blacklisted: !a.blacklisted }, a.blacklisted ? 'Agency reactivated' : 'Agency suspended')}
             >
               {a.blacklisted ? 'Reactivate' : 'Suspend'}
@@ -928,6 +1018,7 @@ export function AgencyAdminPanel({
             {a.subscribed && (
               <button
                 className="btn ghost sm"
+                style={{ flex: 1 }}
                 onClick={() => act(`/api/admin/providers/${a.id}/expire`, {}, 'Agency subscription expired')}
               >
                 Expire
@@ -937,18 +1028,21 @@ export function AgencyAdminPanel({
         </div>
       ))}
       <button className="btn ghost sm" style={{ marginTop: '10px' }} onClick={() => setShowAudit((v) => !v)}>
-        {showAudit ? 'Hide' : 'Show'} agency audit trail
+        {showAudit ? 'Hide' : 'Show'} agency audit trail ({audit.length})
       </button>
-      {showAudit &&
-        audit.map((e) => (
-          <div key={e.id} className="row" style={{ borderBottom: '1px solid var(--line)' }}>
-            <div className="grow">
-              <b>{e.agencyName}</b> · {ACTION_LABELS[e.action] || e.action}
-              <div className="mut">{fmtDate(e.at)}{e.code ? ` · ${e.code}` : ''}</div>
+      {showAudit && audit.length > 0 && (
+        <div className="list-group">
+          {audit.map((e) => (
+            <div key={e.id} className="row">
+              <div className="grow">
+                <b>{e.agencyName}</b> · {ACTION_LABELS[e.action] || e.action}
+                <div className="mut tabular">{fmtDate(e.at)}{e.code ? <> · <span className="mono">{e.code}</span></> : ''}</div>
+              </div>
+              {typeof e.amount === 'number' && <b className="tabular">KES {e.amount.toLocaleString()}</b>}
             </div>
-            {typeof e.amount === 'number' && <b>KES {e.amount}</b>}
-          </div>
-        ))}
+          ))}
+        </div>
+      )}
     </div>
   );
 }

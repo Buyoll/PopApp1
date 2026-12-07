@@ -2879,22 +2879,22 @@ export default function App() {
         <div className="grab" />
 
         {!user && !ageVerified && (
-          <div className="card" style={{ marginTop: '4px', border: '1px solid var(--acc)' }}>
+          <div className="alert-card warn" style={{ marginTop: '2px' }}>
             <span
               className="badge-tag"
-              style={{ background: '#FE2C55', color: '#FFFFFF', border: '1px solid #FFFFFF' }}
+              style={{ background: '#FE2C55', color: '#FFFFFF', border: '1px solid rgba(255,255,255,0.35)' }}
             >
               18+ ADULTS ONLY
             </span>
-            <h1 style={{ marginTop: '8px' }}>Age Disclaimer</h1>
+            <h1 style={{ marginTop: '10px' }}>Age Disclaimer</h1>
             <p className="mut" style={{ marginTop: '6px', color: 'var(--ink)', lineHeight: 1.5 }}>
               This app is strictly for adults and is <b>not for under 18 years</b>. If you are over
               18 years, you can proceed to sign up or log in.
             </p>
             {under18Blocked && (
               <div
-                className="card"
-                style={{ marginTop: '8px', border: '1px solid var(--warn)', color: 'var(--warn)' }}
+                className="alert-card warn"
+                style={{ color: 'var(--warn)' }}
               >
                 Access restricted. You must be over 18 years of age to enter or use this platform.
               </div>
@@ -2902,6 +2902,7 @@ export default function App() {
             <button
               type="button"
               className="btn"
+              style={{ marginTop: '12px' }}
               onClick={() => {
                 setAgeVerified(true);
                 setUnder18Blocked(false);
@@ -2921,10 +2922,15 @@ export default function App() {
 
         {!user && ageVerified && (
           <>
-            <h1>
-              Pop<span style={{ color: 'var(--acc)' }}>App</span>
-            </h1>
-            <div className="mut">Find a service near you, or offer yours. (18+ verified)</div>
+            <div className="dash-header" style={{ alignItems: 'center', marginBottom: '10px' }}>
+              <div>
+                <div className="dash-kicker">Welcome · 18+ Verified</div>
+                <h1 style={{ margin: 0 }}>
+                  Pop<span style={{ color: 'var(--acc)' }}>App</span>
+                </h1>
+                <div className="mut">Find a service near you, or offer yours.</div>
+              </div>
+            </div>
             <div className="seg">
               <button
                 className={suRole === 'public' ? 'on' : ''}
@@ -2947,34 +2953,37 @@ export default function App() {
                 </button>
               )}
             </div>
-            <input
-              id="un"
-              className="pop-input"
-              placeholder="Username"
-              autoComplete="username"
-              value={username}
-              onChange={(e) => setUsername(e.target.value)}
-            />
-            <input
-              id="pw"
-              className="pop-input"
-              type="password"
-              placeholder="Password"
-              autoComplete="current-password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') handleAuthSubmit();
-              }}
-            />
-            <button className="btn" onClick={handleAuthSubmit}>
-              {suLogin ? 'Log in' : 'Create account'}
-            </button>
+            <div className="form-section">
+              <input
+                id="un"
+                className="pop-input"
+                style={{ marginTop: 0 }}
+                placeholder="Username"
+                autoComplete="username"
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
+              />
+              <input
+                id="pw"
+                className="pop-input"
+                type="password"
+                placeholder="Password"
+                autoComplete="current-password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') handleAuthSubmit();
+                }}
+              />
+              <button className="btn" style={{ marginTop: '12px' }} onClick={handleAuthSubmit}>
+                {suLogin ? 'Log in' : 'Create account'}
+              </button>
+            </div>
             <div className="mut" style={{ textAlign: 'center', marginTop: '10px' }}>
               {suLogin ? 'New here?' : 'Already have an account?'}{' '}
               <button
                 className="chip"
-                style={{ border: 0, color: 'var(--acc)', padding: '4px' }}
+                style={{ border: 0, background: 'transparent', color: 'var(--acc)', padding: '4px 8px', minHeight: '28px' }}
                 onClick={() => setSuLogin(!suLogin)}
               >
                 {suLogin ? 'Create account' : 'Log in'}
@@ -2985,35 +2994,50 @@ export default function App() {
 
         {user && activeRole === 'public' && tab === 'act' && (
           <>
-            <h1>Activity</h1>
+            <div className="dash-header">
+              <div>
+                <div className="dash-kicker">Orders &amp; History</div>
+                <h1 style={{ margin: 0 }}>Activity</h1>
+              </div>
+              <span className="section-count">{activity.length}</span>
+            </div>
             {activity.length ? (
-              activity.map((t) => (
-                <div className="row" key={t.id}>
-                  <div className="av">{t.i}</div>
-                  <div className="grow">
-                    <b>{t.p}</b>
-                    <div className="mut">
-                      {new Date(t.d).toLocaleDateString()} · {t.s} · {'★'.repeat(t.r)}
+              <div className="list-group">
+                {activity.map((t) => (
+                  <div className="row" key={t.id}>
+                    <div className="av">{t.i}</div>
+                    <div className="grow">
+                      <b>{t.p}</b>
+                      <div className="mut tabular">
+                        {new Date(t.d).toLocaleDateString()} · {t.s} · {'★'.repeat(t.r)}
+                      </div>
                     </div>
+                    <b className="tabular">KES {t.f.toLocaleString()}</b>
                   </div>
-                  <b>KES {t.f}</b>
-                </div>
-              ))
+                ))}
+              </div>
             ) : (
-              <p className="mut">No orders yet. Pick someone nearby and order a service.</p>
+              <div className="card">
+                <div className="mut">No orders yet. Pick someone nearby and order a service.</div>
+              </div>
             )}
           </>
         )}
 
         {user && activeRole === 'public' && tab === 'wal' && (
           <>
-            <h1>My Coin Wallet</h1>
-            <div className="card">
-              <div className="mut">Private coin balance (1 Coin = KES 1)</div>
-              <div className="big" style={{ fontSize: '30px' }}>
-                🪙 {user.coinBalance ?? 0} Coins
+            <div className="dash-header">
+              <div>
+                <div className="dash-kicker">Private Account</div>
+                <h1 style={{ margin: 0 }}>My Coin Wallet</h1>
               </div>
-              <div className="mut" style={{ marginTop: '4px' }}>
+            </div>
+            <div className="stat-card">
+              <div className="mut">Private coin balance (1 Coin = KES 1)</div>
+              <div className="big" style={{ fontSize: '28px', marginTop: '4px' }}>
+                🪙 {(user.coinBalance ?? 0).toLocaleString()} Coins
+              </div>
+              <div className="mut" style={{ marginTop: '6px' }}>
                 Deposit via M-Pesa for admin approval, then reward service providers with coins.
               </div>
             </div>
@@ -3029,49 +3053,61 @@ export default function App() {
 
             {myCoinTransfers.length > 0 && (
               <>
-                <h2 style={{ marginTop: '14px' }}>Rewards sent</h2>
-                {myCoinTransfers.map((ct) => (
-                  <div className="row" key={ct.id}>
-                    <div className="grow">
-                      <b>Rewarded {ct.toProviderName}</b>
-                      <div className="mut">
-                        {ct.message ? `${ct.message} · ` : ''}
-                        {new Date(ct.createdAt).toLocaleString()}
+                <div className="section-head">
+                  <h2>Rewards sent</h2>
+                  <span className="section-count">{myCoinTransfers.length}</span>
+                </div>
+                <div className="list-group">
+                  {myCoinTransfers.map((ct) => (
+                    <div className="row" key={ct.id}>
+                      <div className="grow">
+                        <b>Rewarded {ct.toProviderName}</b>
+                        <div className="mut tabular">
+                          {ct.message ? `${ct.message} · ` : ''}
+                          {new Date(ct.createdAt).toLocaleString()}
+                        </div>
                       </div>
+                      <b className="tabular" style={{ color: 'var(--acc)' }}>-{ct.coins} Coins</b>
                     </div>
-                    <b style={{ color: 'var(--acc)' }}>-{ct.coins} Coins</b>
-                  </div>
-                ))}
+                  ))}
+                </div>
               </>
             )}
 
             {myDeposits.length > 0 && (
               <>
-                <h2 style={{ marginTop: '14px' }}>Deposit history</h2>
-                {myDeposits.map((dep) => (
-                  <div className="row" key={dep.id}>
-                    <div className="grow">
-                      <b>{dep.c}</b>
-                      <div className="mut">{dep.t}</div>
-                    </div>
-                    <div style={{ textAlign: 'right' }}>
-                      <b>{dep.amount} Coins (KES {dep.amount})</b>
-                      <div
-                        className="mut"
-                        style={{
-                          color:
-                            dep.status === 'approved'
-                              ? 'var(--ok)'
-                              : dep.status === 'rejected'
-                                ? 'var(--warn)'
-                                : 'var(--mut)',
-                        }}
-                      >
-                        {dep.status}
+                <div className="section-head">
+                  <h2>Deposit history</h2>
+                  <span className="section-count">{myDeposits.length}</span>
+                </div>
+                <div className="list-group">
+                  {myDeposits.map((dep) => (
+                    <div className="row" key={dep.id}>
+                      <div className="grow">
+                        <b className="mono">{dep.c}</b>
+                        <div className="mut tabular">{dep.t}</div>
+                      </div>
+                      <div style={{ textAlign: 'right' }}>
+                        <b className="tabular">{dep.amount} Coins (KES {dep.amount})</b>
+                        <div
+                          className="mut"
+                          style={{
+                            fontWeight: 700,
+                            textTransform: 'capitalize',
+                            color:
+                              dep.status === 'approved'
+                                ? 'var(--ok)'
+                                : dep.status === 'rejected'
+                                  ? 'var(--warn)'
+                                  : 'var(--mut)',
+                          }}
+                        >
+                          {dep.status}
+                        </div>
                       </div>
                     </div>
-                  </div>
-                ))}
+                  ))}
+                </div>
               </>
             )}
           </>
@@ -3079,147 +3115,185 @@ export default function App() {
 
         {user && activeRole === 'public' && tab === 'al' && (
           <>
-            <h1>Notifications</h1>
-            <div className="mut">
-              Newcomer alerts, provider marketing promos, direct offers &amp; chats
-            </div>
-            {recentChats.map((rc) => {
-              const targetProv = providers.find((p) => p.id === rc.providerId);
-              return (
-                <div className="row" key={`rc-${rc.providerId}`}>
-                  <div className="av">{rc.providerInitials}</div>
-                  <div className="grow">
-                    <b>💬 {rc.providerName}</b>
-                    <div className="mut">{rc.lastMessage}</div>
-                  </div>
-                  {targetProv && (
-                    <button
-                      type="button"
-                      className="chip on"
-                      onClick={() => handleOpenProviderChatModal(targetProv)}
-                    >
-                      Reply
-                    </button>
-                  )}
+            <div className="dash-header">
+              <div>
+                <div className="dash-kicker">Updates &amp; Messages</div>
+                <h1 style={{ margin: 0 }}>Notifications</h1>
+                <div className="mut">
+                  Newcomer alerts, provider marketing promos, direct offers &amp; chats
                 </div>
-              );
-            })}
-            {incomingOffers.map((off) => (
-              <div className="row" key={off.id}>
-                <div className="av">{off.provider_initials}</div>
-                <div className="grow">
-                  <b>
-                    {off.provider_name} offered {off.service_name}
-                  </b>
-                  <div className="mut">{off.message}</div>
-                </div>
-                <b>KES {off.price}</b>
               </div>
-            ))}
-            {publicAlerts.length ? (
-              publicAlerts.map((a) => {
-                const matchedProvIdx = a.provider_id
-                  ? providers.findIndex((p) => p.id === a.provider_id)
-                  : -1;
-                const matchedProv = matchedProvIdx >= 0 ? providers[matchedProvIdx] : null;
-                return (
-                  <div className="row" key={a.id} style={{ alignItems: 'flex-start' }}>
-                    <div className="av">{a.provider_initials}</div>
-                    <div className="grow">
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
-                        {a.alert_type === 'newcomer' && (
-                          <span
-                            className="badge-tag"
-                            style={{ background: '#25F4EE', color: '#010101', fontSize: '10px' }}
-                          >
-                            NEW PROVIDER
-                          </span>
-                        )}
-                        {a.alert_type === 'marketing' && (
-                          <span
-                            className="badge-tag"
-                            style={{ background: '#FE2C55', color: '#FFFFFF', fontSize: '10px' }}
-                          >
-                            PROMO ALERT
-                          </span>
-                        )}
-                        <b>{a.provider_name}</b>
-                      </div>
-                      <div style={{ marginTop: '2px', fontSize: '14px' }}>{a.message}</div>
-                      <div className="mut" style={{ marginTop: '2px' }}>
-                        {a.time_label}
-                      </div>
-                      {matchedProv && (
-                        <div className="chips" style={{ marginTop: '6px' }}>
+            </div>
+            {recentChats.length > 0 && (
+              <>
+                <div className="section-head">
+                  <h2>Recent chats</h2>
+                  <span className="section-count">{recentChats.length}</span>
+                </div>
+                <div className="list-group">
+                  {recentChats.map((rc) => {
+                    const targetProv = providers.find((p) => p.id === rc.providerId);
+                    return (
+                      <div className="row" key={`rc-${rc.providerId}`}>
+                        <div className="av">{rc.providerInitials}</div>
+                        <div className="grow">
+                          <b>💬 {rc.providerName}</b>
+                          <div className="mut">{rc.lastMessage}</div>
+                        </div>
+                        {targetProv && (
                           <button
                             type="button"
-                            className="chip"
-                            style={{ minHeight: '32px', padding: '4px 10px' }}
-                            onClick={() => {
-                              setSelectedIndex(matchedProvIdx);
-                              setTab('home');
-                              setOverlay(null);
-                              setStage('profile');
-                            }}
+                            className="chip on"
+                            onClick={() => handleOpenProviderChatModal(targetProv)}
                           >
-                            View profile
+                            Reply
                           </button>
-                          {matchedProv.subscribed && (
-                            <button
-                              type="button"
-                              className="chip on"
-                              style={{ minHeight: '32px', padding: '4px 10px' }}
-                              onClick={() => handleOpenProviderChatModal(matchedProv)}
-                            >
-                              💬 Chat
-                            </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </>
+            )}
+            {incomingOffers.length > 0 && (
+              <>
+                <div className="section-head">
+                  <h2>Direct offers</h2>
+                  <span className="section-count">{incomingOffers.length}</span>
+                </div>
+                <div className="list-group">
+                  {incomingOffers.map((off) => (
+                    <div className="row" key={off.id}>
+                      <div className="av">{off.provider_initials}</div>
+                      <div className="grow">
+                        <b>
+                          {off.provider_name} offered {off.service_name}
+                        </b>
+                        <div className="mut">{off.message}</div>
+                      </div>
+                      <b className="tabular">KES {off.price}</b>
+                    </div>
+                  ))}
+                </div>
+              </>
+            )}
+            {publicAlerts.length ? (
+              <>
+                <div className="section-head">
+                  <h2>Alerts feed</h2>
+                  <span className="section-count">{publicAlerts.length}</span>
+                </div>
+                <div className="list-group">
+                  {publicAlerts.map((a) => {
+                    const matchedProvIdx = a.provider_id
+                      ? providers.findIndex((p) => p.id === a.provider_id)
+                      : -1;
+                    const matchedProv = matchedProvIdx >= 0 ? providers[matchedProvIdx] : null;
+                    return (
+                      <div className="row" key={a.id} style={{ alignItems: 'flex-start' }}>
+                        <div className="av">{a.provider_initials}</div>
+                        <div className="grow">
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                            {a.alert_type === 'newcomer' && (
+                              <span
+                                className="badge-tag"
+                                style={{ background: '#25F4EE', color: '#010101', fontSize: '10px' }}
+                              >
+                                NEW PROVIDER
+                              </span>
+                            )}
+                            {a.alert_type === 'marketing' && (
+                              <span
+                                className="badge-tag"
+                                style={{ background: '#FE2C55', color: '#FFFFFF', fontSize: '10px' }}
+                              >
+                                PROMO ALERT
+                              </span>
+                            )}
+                            <b>{a.provider_name}</b>
+                          </div>
+                          <div style={{ marginTop: '3px', fontSize: '13.5px', lineHeight: 1.4 }}>{a.message}</div>
+                          <div className="mut tabular" style={{ marginTop: '3px' }}>
+                            {a.time_label}
+                          </div>
+                          {matchedProv && (
+                            <div className="chips" style={{ marginTop: '8px' }}>
+                              <button
+                                type="button"
+                                className="chip"
+                                style={{ minHeight: '32px', padding: '4px 10px' }}
+                                onClick={() => {
+                                  setSelectedIndex(matchedProvIdx);
+                                  setTab('home');
+                                  setOverlay(null);
+                                  setStage('profile');
+                                }}
+                              >
+                                View profile
+                              </button>
+                              {matchedProv.subscribed && (
+                                <button
+                                  type="button"
+                                  className="chip on"
+                                  style={{ minHeight: '32px', padding: '4px 10px' }}
+                                  onClick={() => handleOpenProviderChatModal(matchedProv)}
+                                >
+                                  💬 Chat
+                                </button>
+                              )}
+                            </div>
                           )}
                         </div>
-                      )}
-                    </div>
-                  </div>
-                );
-              })
+                      </div>
+                    );
+                  })}
+                </div>
+              </>
             ) : incomingOffers.length === 0 && recentChats.length === 0 ? (
-              <p className="mut" style={{ marginTop: '12px' }}>
-                No alerts yet. New service providers and marketing promos will appear here automatically.
-              </p>
+              <div className="card">
+                <div className="mut">
+                  No alerts yet. New service providers and marketing promos will appear here automatically.
+                </div>
+              </div>
             ) : null}
           </>
         )}
 
         {user && activeRole === 'public' && tab === 'home' && overlay === 'chat' && currentProvider && (
           <>
-            <div className="row" style={{ border: 0 }}>
-              <button className="chip" onClick={() => setOverlay(null)}>
-                ‹
-              </button>
-              <div className="av">{currentProvider.i}</div>
-              <div>
-                <b>{currentProvider.n}</b>
-                <div style={{ fontSize: '12px', color: 'var(--ok)' }}>
-                  {currentProvider.d} m away
+            <div className="modal-head">
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0 }}>
+                <button className="chip" style={{ minHeight: '32px', padding: '4px 10px' }} onClick={() => setOverlay(null)}>
+                  ‹
+                </button>
+                <div className="av">{currentProvider.i}</div>
+                <div style={{ minWidth: 0 }}>
+                  <b>{currentProvider.n}</b>
+                  <div className="tabular" style={{ fontSize: '12px', color: 'var(--ok)' }}>
+                    {currentProvider.d} m away
+                  </div>
                 </div>
               </div>
             </div>
             {!currentProvider.subscribed ? (
-              <div className="card" style={{ marginTop: '10px', color: 'var(--warn)' }}>
+              <div className="alert-card warn" style={{ color: 'var(--warn)' }}>
                 This provider&apos;s subscription expired. Chat is unavailable until they renew.
               </div>
             ) : (
               <>
-                <div style={{ display: 'flex', flexDirection: 'column' }}>
+                <div style={{ display: 'flex', flexDirection: 'column', padding: '4px 0' }}>
                   {msgs.map((m, idx) => (
                     <div key={idx} className={`bub${m[0] === 'u' ? ' me' : ''}`}>
                       {m[1]}
                     </div>
                   ))}
                 </div>
-                <div style={{ display: 'flex', gap: '10px' }}>
+                <div style={{ display: 'flex', gap: '8px', alignItems: 'center', marginTop: '10px' }}>
                   <input
                     ref={msgInputRef}
                     id="msg"
                     className="pop-input"
+                    style={{ marginTop: 0, flex: 1 }}
                     placeholder="Message"
                     value={msgDraft}
                     onChange={(e) => setMsgDraft(e.target.value)}
@@ -3229,7 +3303,7 @@ export default function App() {
                   />
                   <button
                     className="btn"
-                    style={{ width: '52px', marginTop: '10px', fontSize: '20px' }}
+                    style={{ width: '48px', marginTop: 0, fontSize: '20px' }}
                     aria-label="Send"
                     onClick={handleSendChat}
                   >
@@ -3245,11 +3319,13 @@ export default function App() {
           <>
             {!currentProvider.subscribed ? (
               <>
-                <div className="mut">Contact locked</div>
-                <p className="mut" style={{ color: 'var(--warn)', marginTop: '8px' }}>
-                  Provider subscription expired. Phone number, call, and WhatsApp are hidden until
-                  they renew.
-                </p>
+                <div className="alert-card warn">
+                  <div className="dash-kicker">Contact locked</div>
+                  <p className="mut" style={{ color: 'var(--warn)', margin: '6px 0 0' }}>
+                    Provider subscription expired. Phone number, call, and WhatsApp are hidden until
+                    they renew.
+                  </p>
+                </div>
                 <button
                   className="btn ghost"
                   style={{ border: 0, color: 'var(--mut)' }}
@@ -3260,9 +3336,11 @@ export default function App() {
               </>
             ) : (
               <>
-                <div className="mut">{currentProvider.n}&apos;s number</div>
-                <div style={{ fontSize: '28px', fontWeight: 700, margin: '6px 0' }}>
-                  {currentProvider.ph}
+                <div className="card" style={{ textAlign: 'center' }}>
+                  <div className="dash-kicker">{currentProvider.n}&apos;s number</div>
+                  <div className="tabular" style={{ fontSize: '26px', fontWeight: 800, margin: '8px 0 2px' }}>
+                    {currentProvider.ph}
+                  </div>
                 </div>
                 <button
                   className="btn"
@@ -3287,26 +3365,28 @@ export default function App() {
 
         {user && activeRole === 'public' && tab === 'home' && overlay === 'reward' && currentProvider && (
           <>
-            <div className="row" style={{ border: 0, padding: 0 }}>
-              <button className="chip" onClick={() => setOverlay(null)}>
-                ‹
-              </button>
-              <div className="av">{currentProvider.i}</div>
-              <div className="grow">
-                <b>Reward {currentProvider.n}</b>
-                <div className="mut">1 Coin = KES 1 · Instant credit to provider</div>
+            <div className="modal-head">
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0 }}>
+                <button className="chip" style={{ minHeight: '32px', padding: '4px 10px' }} onClick={() => setOverlay(null)}>
+                  ‹
+                </button>
+                <div className="av">{currentProvider.i}</div>
+                <div className="grow">
+                  <b>Reward {currentProvider.n}</b>
+                  <div className="mut">1 Coin = KES 1 · Instant credit to provider</div>
+                </div>
               </div>
             </div>
 
-            <div className="card" style={{ marginTop: '10px' }}>
+            <div className="stat-card">
               <div className="mut">Your private coin wallet</div>
               <div className="big" style={{ fontSize: '24px' }}>
-                🪙 {user.coinBalance ?? 0} Coins
+                🪙 {(user.coinBalance ?? 0).toLocaleString()} Coins
               </div>
             </div>
 
             {(user.coinBalance ?? 0) <= 0 ? (
-              <div className="card" style={{ marginTop: '10px', border: '1px solid var(--warn)' }}>
+              <div className="alert-card warn">
                 <b style={{ color: 'var(--warn)' }}>No coins in your wallet</b>
                 <div className="mut" style={{ marginTop: '4px' }}>
                   You cannot reward a service provider without coins. Deposit money via M-Pesa in
@@ -3326,7 +3406,7 @@ export default function App() {
               </div>
             ) : (
               <>
-                <div className="mut" style={{ marginTop: '10px' }}>
+                <div className="mut" style={{ marginTop: '12px', fontWeight: 600 }}>
                   Click a coin amount to reward:
                 </div>
                 <div className="chips">
@@ -3347,7 +3427,7 @@ export default function App() {
                   })}
                 </div>
                 <input
-                  className="pop-input"
+                  className="pop-input tabular"
                   type="number"
                   inputMode="numeric"
                   placeholder="Custom coin amount"
@@ -3385,21 +3465,23 @@ export default function App() {
 
         {user && activeRole === 'public' && tab === 'home' && overlay === 'live_show' && currentProvider && (
           <>
-            <div className="row" style={{ border: 0, padding: 0 }}>
-              <button className="chip" onClick={() => setOverlay(null)}>
-                ‹
-              </button>
-              <div className="av">{currentProvider.i}</div>
-              <div className="grow">
-                <b>{currentProvider.n} · Live Cum Show</b>
-                <div className="mut">50 Coins / min · Private external video link</div>
+            <div className="modal-head">
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0 }}>
+                <button className="chip" style={{ minHeight: '32px', padding: '4px 10px' }} onClick={() => setOverlay(null)}>
+                  ‹
+                </button>
+                <div className="av">{currentProvider.i}</div>
+                <div className="grow">
+                  <b>{currentProvider.n} · Live Cum Show</b>
+                  <div className="mut">50 Coins / min · Private external video link</div>
+                </div>
               </div>
             </div>
 
-            <div className="card" style={{ marginTop: '10px' }}>
+            <div className="stat-card">
               <div className="mut">Your private coin wallet</div>
               <div className="big" style={{ fontSize: '24px' }}>
-                🪙 {user.coinBalance ?? 0} Coins
+                🪙 {(user.coinBalance ?? 0).toLocaleString()} Coins
               </div>
             </div>
 
@@ -3408,10 +3490,10 @@ export default function App() {
             currentProvider.liveShowExpiresAt > showClockNow &&
             isSafeExternalHttpUrl(currentProvider.liveShowUrl) ? (
               <>
-                <div className="card" style={{ marginTop: '10px', border: '1px solid var(--ok)' }}>
+                <div className="alert-card ok">
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                     <b style={{ color: 'var(--ok)' }}>Live Show Link Unlocked</b>
-                    <span className="mut">
+                    <span className="mut mono">
                       {(() => {
                         const sec = Math.max(
                           0,
@@ -3435,17 +3517,12 @@ export default function App() {
                   href={currentProvider.liveShowUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    textDecoration: 'none',
-                  }}
+                  style={{ textDecoration: 'none' }}
                 >
                   Watch Live Show / Video ↗
                 </a>
                 {(user.coinBalance ?? 0) < 50 ? (
-                  <div className="card" style={{ marginTop: '8px', border: '1px solid var(--warn)' }}>
+                  <div className="alert-card warn">
                     <b style={{ color: 'var(--warn)' }}>
                       {(user.coinBalance ?? 0) <= 0
                         ? 'Wallet is 0 Coins'
@@ -3478,7 +3555,7 @@ export default function App() {
               </>
             ) : (
               <>
-                <div className="mut" style={{ marginTop: '10px' }}>
+                <div className="mut" style={{ marginTop: '12px' }}>
                   Rate: <b>50 Coins per minute</b> (deducted from your private wallet). Choose minutes
                   to unlock the external video link:
                 </div>
@@ -3495,7 +3572,7 @@ export default function App() {
                   ))}
                 </div>
                 {(user.coinBalance ?? 0) < liveShowMinutes * 50 ? (
-                  <div className="card" style={{ marginTop: '10px', border: '1px solid var(--warn)' }}>
+                  <div className="alert-card warn">
                     <b style={{ color: 'var(--warn)' }}>
                       Need {liveShowMinutes * 50} Coins in your wallet
                     </b>
@@ -3530,18 +3607,20 @@ export default function App() {
 
         {user && activeRole === 'public' && tab === 'home' && !overlay && stage === 'home' && (
           <>
-            <div className="row" style={{ border: 0, padding: 0 }}>
-              <div className="grow">
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                  <h1 style={{ margin: 0 }}>Nearby</h1>
-                  <StarSummaryBadge count={user.starCount ?? 0} />
+            <div className="dash-header" style={{ flexDirection: 'column', gap: '10px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%', gap: '10px' }}>
+                <div className="grow">
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                    <h1 style={{ margin: 0 }}>Nearby</h1>
+                    <StarSummaryBadge count={user.starCount ?? 0} />
+                  </div>
+                  <div className="mut">Service providers within 100 m</div>
                 </div>
-                <div className="mut">Service providers within 100 m</div>
-              </div>
-              <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
                 <button className="chip" onClick={() => setAgencyListOpen(true)} title="Agency directory">
                   🏢 Agency ({agencies.length})
                 </button>
+              </div>
+              <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', width: '100%' }}>
                 <button
                   className={`chip${publicSettingsOpen ? ' on' : ''}`}
                   onClick={() => setPublicSettingsOpen((v) => !v)}
@@ -3566,16 +3645,16 @@ export default function App() {
             </div>
 
             {publicSettingsOpen && (
-              <div className="card" style={{ marginTop: '10px' }}>
+              <div className="form-section" style={{ marginTop: 0, marginBottom: '10px' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <b>My map &amp; privacy settings</b>
-                  <span className="mut">100 m pairing</span>
+                  <div className="form-section-title" style={{ marginBottom: 0 }}>My map &amp; privacy settings</div>
+                  <span className="section-count">100 m pairing</span>
                 </div>
                 {mapStatus?.eligible && (
                   <div
                     className="mut"
                     style={{
-                      marginTop: '6px',
+                      marginTop: '8px',
                       display: 'flex',
                       justifyContent: 'space-between',
                       alignItems: 'center',
@@ -3623,14 +3702,14 @@ export default function App() {
                 </div>
                 <input
                   className="pop-input"
-                  style={{ marginTop: '8px' }}
+                  style={{ marginTop: '10px' }}
                   placeholder="Service you want (e.g. Massage, Barber, Braids)"
                   value={publicWantedServiceDraft}
                   onChange={(e) => setPublicWantedServiceDraft(e.target.value)}
                 />
                 <div style={{ display: 'flex', gap: '8px', marginTop: '8px', alignItems: 'center' }}>
                   <input
-                    className="pop-input"
+                    className="pop-input tabular"
                     type="number"
                     inputMode="numeric"
                     style={{ marginTop: 0, flex: 1 }}
@@ -3639,7 +3718,7 @@ export default function App() {
                     onChange={(e) => setPublicProposedPriceDraft(e.target.value)}
                   />
                   <input
-                    className="pop-input"
+                    className="pop-input tabular"
                     type="tel"
                     style={{ marginTop: 0, flex: 1.3 }}
                     placeholder="Phone (optional, e.g. +254 7...)"
@@ -3650,7 +3729,7 @@ export default function App() {
                 <button
                   type="button"
                   className="btn sm"
-                  style={{ marginTop: '8px' }}
+                  style={{ marginTop: '10px' }}
                   onClick={handleSaveAndShowProviders}
                 >
                   Save &amp; view service providers
@@ -3659,7 +3738,7 @@ export default function App() {
             )}
 
             {geoError && (
-              <div className="card" style={{ marginTop: '10px', border: '1px solid var(--warn)' }}>
+              <div className="alert-card warn">
                 <b style={{ color: 'var(--warn)' }}>Location needed</b>
                 <div className="mut" style={{ marginTop: '4px' }}>
                   {geoError}
@@ -3668,13 +3747,15 @@ export default function App() {
             )}
 
             {(user.discreet || user.invisible) && (
-              <div className="mut" style={{ marginTop: '6px', color: 'var(--ok)' }}>
-                Discreet mode is on — you are hidden from providers&apos; maps, while still seeing providers within 100 m.
+              <div className="alert-card ok" style={{ padding: '9px 12px', marginTop: '8px' }}>
+                <div className="mut" style={{ color: 'var(--ok)' }}>
+                  Discreet mode is on — you are hidden from providers&apos; maps, while still seeing providers within 100 m.
+                </div>
               </div>
             )}
 
             {!user.locationOn ? (
-              <div className="card" style={{ marginTop: '12px' }}>
+              <div className="card" style={{ marginTop: '10px' }}>
                 <b>Switch on phone location</b>
                 <p className="mut" style={{ margin: '6px 0 0' }}>
                   Turn on phone location so the system automatically pairs you with service providers
@@ -3688,11 +3769,12 @@ export default function App() {
               <>
                 <input
                   className="pop-input"
+                  style={{ marginTop: '4px' }}
                   placeholder="Search a service, e.g. barber"
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
                 />
-                <div id="pl" style={{ marginTop: '6px' }}>
+                <div id="pl" className="list-group" style={{ marginTop: '10px' }}>
                   {filteredProviders.map((p) => {
                     const idx = providers.findIndex((x) => x.id === p.id);
                     return (
@@ -3700,7 +3782,7 @@ export default function App() {
                         <div className="av">{p.i}</div>
                         <div className="grow">
                           <b>{p.n}</b>
-                          <div className="mut">
+                          <div className="mut tabular">
                             {p.t} · {p.d} m away · {p.photoCount} photos
                           </div>
                           {(p.vipBadge || p.bdsmBadge || (p.hasLiveShow && p.subscribed)) && (
@@ -3713,11 +3795,11 @@ export default function App() {
                             </div>
                           )}
                         </div>
-                        <div style={{ textAlign: 'right' }}>
+                        <div style={{ textAlign: 'right', flexShrink: 0 }}>
                           <div className="price">KES {p.sv[0]?.[1] ?? 500}</div>
                           <div
                             className="mut"
-                            style={{ color: p.subscribed && p.live ? 'var(--ok)' : 'var(--warn)' }}
+                            style={{ fontWeight: 700, color: p.subscribed && p.live ? 'var(--ok)' : 'var(--warn)' }}
                           >
                             {!p.subscribed ? 'Expired' : p.live ? 'Live' : 'Offline'}
                           </div>
@@ -3732,7 +3814,7 @@ export default function App() {
                           src={a.thumbnail}
                           alt={a.name}
                           loading="lazy"
-                          style={{ width: '44px', height: '44px', objectFit: 'cover', borderRadius: '50%', flexShrink: 0 }}
+                          style={{ width: '42px', height: '42px', objectFit: 'cover', borderRadius: '50%', flexShrink: 0, border: '1px solid rgba(255,255,255,0.1)' }}
                         />
                       ) : (
                         <div className="av" style={{ background: '#2563EB', color: '#FFFFFF' }}>
@@ -3744,7 +3826,7 @@ export default function App() {
                           <b>{a.name}</b>
                           <span
                             className="badge-tag"
-                            style={{ background: '#2563EB', color: '#FFFFFF', border: '1px solid #FFFFFF' }}
+                            style={{ background: '#2563EB', color: '#FFFFFF', border: '1px solid rgba(255,255,255,0.35)' }}
                           >
                             ● Agency
                           </span>
@@ -3758,8 +3840,8 @@ export default function App() {
                           {a.description.length > 70 ? '…' : ''}
                         </div>
                       </div>
-                      <div style={{ textAlign: 'right' }}>
-                        <div className="mut" style={{ color: '#60A5FA', fontWeight: 700 }}>
+                      <div style={{ textAlign: 'right', flexShrink: 0 }}>
+                        <div className="mut tabular" style={{ color: '#60A5FA', fontWeight: 700 }}>
                           📞 {a.phone}
                         </div>
                         <div className="mut">Profile ›</div>
@@ -3767,17 +3849,19 @@ export default function App() {
                     </button>
                   ))}
                   {filteredProviders.length === 0 && filteredAgencies.length === 0 && (
-                    <p className="mut">No one matches. Try another service.</p>
+                    <div className="mut" style={{ padding: '12px 2px', textAlign: 'center' }}>
+                      No one matches. Try another service.
+                    </div>
                   )}
                 </div>
               </>
             )}
 
             {agencies.length > 0 && (
-              <div style={{ marginTop: '16px' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <h2 style={{ margin: 0 }}>Agency</h2>
-                  <button type="button" className="chip" onClick={() => setAgencyListOpen(true)}>
+              <div style={{ marginTop: '14px' }}>
+                <div className="section-head" style={{ marginTop: '4px' }}>
+                  <h2>Agency</h2>
+                  <button type="button" className="chip" style={{ minHeight: '30px', padding: '4px 10px' }} onClick={() => setAgencyListOpen(true)}>
                     View all ({agencies.length})
                   </button>
                 </div>
@@ -3787,7 +3871,7 @@ export default function App() {
                       type="button"
                       style={{
                         display: 'flex',
-                        gap: '10px',
+                        gap: '12px',
                         width: '100%',
                         textAlign: 'left',
                         background: 'transparent',
@@ -3807,8 +3891,9 @@ export default function App() {
                             width: '56px',
                             height: '56px',
                             objectFit: 'cover',
-                            borderRadius: '10px',
+                            borderRadius: '12px',
                             flexShrink: 0,
+                            border: '1px solid rgba(255,255,255,0.1)',
                           }}
                         />
                       )}
@@ -3818,27 +3903,20 @@ export default function App() {
                           {a.address ? `${a.address}, ` : ''}
                           {a.city}, {a.country}
                         </span>
-                        <span style={{ display: 'block', fontSize: '13px', marginTop: '2px' }}>
+                        <span style={{ display: 'block', fontSize: '12.5px', marginTop: '3px', color: 'rgba(255,255,255,0.86)' }}>
                           {a.description.slice(0, 90)}
                           {a.description.length > 90 ? '…' : ''}
                         </span>
-                        <span className="mut" style={{ display: 'block', marginTop: '2px' }}>
+                        <span className="mut tabular" style={{ display: 'block', marginTop: '3px' }}>
                           📞 {a.phone}
                         </span>
                       </span>
                     </button>
-                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '8px', marginTop: '8px' }}>
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '8px', marginTop: '10px' }}>
                       <a
                         className="btn sm"
                         href={`tel:${a.phone.replace(/[^\d+]/g, '')}`}
-                        style={{
-                          textAlign: 'center',
-                          textDecoration: 'none',
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          marginTop: 0,
-                        }}
+                        style={{ textDecoration: 'none', marginTop: 0 }}
                       >
                         📞 Call
                       </a>
@@ -3847,14 +3925,7 @@ export default function App() {
                         href={`https://wa.me/${a.whatsapp.replace(/\D/g, '')}`}
                         target="_blank"
                         rel="noopener noreferrer"
-                        style={{
-                          textAlign: 'center',
-                          textDecoration: 'none',
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          marginTop: 0,
-                        }}
+                        style={{ textDecoration: 'none', marginTop: 0 }}
                       >
                         💬 WhatsApp
                       </a>
@@ -3881,8 +3952,8 @@ export default function App() {
           stage === 'profile' &&
           currentProvider && (
             <>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '8px' }}>
-                <button className="chip" onClick={() => setStage('home')}>
+              <div className="modal-head">
+                <button className="chip" style={{ minHeight: '32px', padding: '4px 12px' }} onClick={() => setStage('home')}>
                   ‹ Back
                 </button>
                 {(currentProvider.vipBadge ||
@@ -3917,13 +3988,15 @@ export default function App() {
                     onClick={() => handleToggleStar(providerAccountKey(currentProvider.id))}
                   />
                 </div>
-                <div className="mut">
+                <div className="mut tabular">
                   {currentProvider.t} · {currentProvider.d} m away ·{' '}
-                  {!currentProvider.subscribed
-                    ? 'Subscription expired'
-                    : currentProvider.live
-                      ? 'Live now'
-                      : 'Offline'}
+                  <span style={{ fontWeight: 700, color: currentProvider.subscribed && currentProvider.live ? 'var(--ok)' : 'var(--warn)' }}>
+                    {!currentProvider.subscribed
+                      ? 'Subscription expired'
+                      : currentProvider.live
+                        ? 'Live now'
+                        : 'Offline'}
+                  </span>
                 </div>
                 <div className="mut" style={{ marginTop: '4px' }}>
                   {[
@@ -3943,14 +4016,14 @@ export default function App() {
                     ? currentProvider.citiesEstates.join(', ')
                     : currentProvider.city || currentProvider.location}
                 </div>
-                <p style={{ margin: '8px auto', maxWidth: '300px', lineHeight: 1.5 }}>
+                <p style={{ margin: '10px auto', maxWidth: '320px', lineHeight: 1.5, fontSize: '13.5px', color: 'rgba(255,255,255,0.9)' }}>
                   {currentProvider.about || currentProvider.bio}
                 </p>
               </div>
 
               {currentProvider.photos.length > 0 && (
-                <div style={{ marginTop: '8px' }}>
-                  <div className="mut">Photos ({currentProvider.photos.length})</div>
+                <div className="card" style={{ marginTop: '10px' }}>
+                  <div className="dash-kicker">Photos ({currentProvider.photos.length})</div>
                   <div className="photo-grid">
                     {currentProvider.photos.map((phItem) => (
                       <div className="photo-tile" key={phItem.id}>
@@ -3962,13 +4035,13 @@ export default function App() {
               )}
 
               <div className="grid">
-                <div className="card">
-                  <div className="big">{currentProvider.f}</div>
+                <div className="stat-card">
                   <div className="mut">Followers</div>
+                  <div className="big">{currentProvider.f}</div>
                 </div>
-                <div className="card">
-                  <div className="big">♥ {currentProvider.l}</div>
+                <div className="stat-card">
                   <div className="mut">Likes</div>
+                  <div className="big">♥ {currentProvider.l}</div>
                 </div>
               </div>
               <div className="grid">
@@ -3976,7 +4049,7 @@ export default function App() {
                   className="btn ghost sm"
                   style={
                     followedIds.includes(currentProvider.id)
-                      ? { background: 'var(--acc)', color: 'var(--onacc)' }
+                      ? { background: 'var(--acc)', color: 'var(--onacc)', borderColor: 'var(--acc)' }
                       : { color: 'var(--acc)', borderColor: 'var(--acc)' }
                   }
                   onClick={() => handleToggleFollow(currentProvider.id)}
@@ -3992,17 +4065,18 @@ export default function App() {
               </div>
 
               <div className="card" style={{ marginTop: '10px' }}>
-                <div className="mut" style={{ marginBottom: '4px' }}>
+                <div className="dash-kicker" style={{ marginBottom: '6px' }}>
                   Services &amp; prices (pay provider directly)
                 </div>
                 {(currentProvider.outcallPrice || currentProvider.incallPrice) && (
                   <div
+                    className="tabular"
                     style={{
                       display: 'flex',
                       gap: '12px',
-                      padding: '4px 0 6px',
-                      borderBottom: '1px solid var(--line)',
-                      marginBottom: '4px',
+                      padding: '4px 0 8px',
+                      borderBottom: '1px solid rgba(255,255,255,0.07)',
+                      marginBottom: '6px',
                       fontSize: '13px',
                     }}
                   >
@@ -4025,18 +4099,18 @@ export default function App() {
                 {currentProvider.sv.map((sItem) => (
                   <div
                     key={sItem[0]}
-                    style={{ display: 'flex', justifyContent: 'space-between', padding: '4px 0' }}
+                    style={{ display: 'flex', justifyContent: 'space-between', padding: '5px 0', fontSize: '13.5px' }}
                   >
                     <span>{sItem[0]}</span>
-                    <b>KES {sItem[1]}</b>
+                    <b className="tabular">KES {sItem[1]}</b>
                   </div>
                 ))}
               </div>
 
               {!currentProvider.subscribed ? (
                 <div
-                  className="card"
-                  style={{ marginTop: '10px', color: 'var(--warn)', textAlign: 'center' }}
+                  className="alert-card warn"
+                  style={{ color: 'var(--warn)', textAlign: 'center' }}
                 >
                   Subscription expired. Contact, WhatsApp, and chat are unavailable until the
                   provider renews.
@@ -4044,7 +4118,7 @@ export default function App() {
               ) : (
                 <div className="grid">
                   <button
-                    className="btn"
+                    className="btn sm"
                     style={{ flex: 2, marginTop: 0 }}
                     onClick={() => {
                       setServiceIndex(0);
@@ -4054,11 +4128,11 @@ export default function App() {
                   >
                     Order
                   </button>
-                  <button className="btn ghost" style={{ marginTop: 0 }} onClick={handleOpenChat}>
+                  <button className="btn ghost sm" style={{ marginTop: 0 }} onClick={handleOpenChat}>
                     Chat
                   </button>
                   <button
-                    className="btn ghost"
+                    className="btn ghost sm"
                     style={{ marginTop: 0 }}
                     onClick={() => setOverlay('contact')}
                   >
@@ -4068,24 +4142,24 @@ export default function App() {
               )}
 
               <button
-                className="btn ghost"
-                style={{ borderColor: 'var(--acc)', color: 'var(--acc)' }}
+                className="btn ghost sm"
+                style={{ borderColor: 'rgba(254, 44, 85, 0.5)', color: 'var(--acc)', marginTop: '10px' }}
                 onClick={() => setOverlay('reward')}
               >
                 🎁 Reward this service provider
               </button>
 
-              <div className="chips" style={{ justifyContent: 'center' }}>
+              <div className="chips" style={{ justifyContent: 'center', marginTop: '10px' }}>
                 <button
                   className="chip"
-                  style={{ border: 0, color: 'var(--mut)' }}
+                  style={{ border: 0, background: 'transparent', color: 'var(--mut)' }}
                   onClick={() => handleFlagProvider(currentProvider.id, 'block')}
                 >
                   Block
                 </button>
                 <button
                   className="chip"
-                  style={{ border: 0, color: 'var(--mut)' }}
+                  style={{ border: 0, background: 'transparent', color: 'var(--mut)' }}
                   onClick={() => handleFlagProvider(currentProvider.id, 'report')}
                 >
                   Report
@@ -4101,14 +4175,17 @@ export default function App() {
           stage === 'order' &&
           currentProvider && (
             <>
-              <button className="chip" onClick={() => setStage('profile')}>
-                ‹ Back
-              </button>
-              <div className="row" style={{ border: 0 }}>
+              <div className="modal-head">
+                <button className="chip" style={{ minHeight: '32px', padding: '4px 12px' }} onClick={() => setStage('profile')}>
+                  ‹ Back
+                </button>
+                <div className="dash-kicker" style={{ margin: 0 }}>Confirm Order</div>
+              </div>
+              <div className="row" style={{ border: 0, padding: '2px 0 8px' }}>
                 <div className="av">{currentProvider.i}</div>
                 <div className="grow">
                   <b>{currentProvider.n}</b>
-                  <div className="mut">
+                  <div className="mut tabular">
                     {currentProvider.t} · {currentProvider.d} m away
                   </div>
                 </div>
@@ -4125,7 +4202,7 @@ export default function App() {
                   <div className="price">KES {x[1]}</div>
                 </button>
               ))}
-              <div className="chips">
+              <div className="chips" style={{ marginTop: '10px' }}>
                 {(currentProvider.serviceMode === 'Outcall' ||
                   currentProvider.serviceMode === 'Both' ||
                   currentProvider.serviceMode !== 'Incall') && (
@@ -4174,16 +4251,17 @@ export default function App() {
           !overlay &&
           stage === 'search' &&
           currentProvider && (
-            <>
-              <h2>Contacting {currentProvider.n.split(' ')[0]}…</h2>
-              <p className="mut">Waiting for them to accept your order.</p>
+            <div className="card">
+              <div className="dash-kicker">Dispatching Request</div>
+              <h2 style={{ marginTop: '4px' }}>Contacting {currentProvider.n.split(' ')[0]}…</h2>
+              <p className="mut" style={{ marginTop: '4px' }}>Waiting for them to accept your order.</p>
               <div className="bar">
                 <i style={{ width: '100%' }} />
               </div>
-              <button className="btn ghost" onClick={handleCancelOrEndOrder}>
+              <button className="btn ghost sm" onClick={handleCancelOrEndOrder}>
                 Cancel order
               </button>
-            </>
+            </div>
           )}
 
         {user &&
@@ -4192,20 +4270,21 @@ export default function App() {
           !overlay &&
           (stage === 'arrive' || stage === 'serve') &&
           currentProvider && (
-            <>
-              <h2>
+            <div className="card">
+              <div className="dash-kicker">{stage === 'arrive' ? 'En Route' : 'Active Session'}</div>
+              <h2 style={{ marginTop: '4px' }}>
                 {stage === 'arrive' ? (
                   <>
                     {mode === 'outcall'
                       ? `${currentProvider.n.split(' ')[0]} is on the way (Outcall) · `
                       : `Head to ${currentProvider.n.split(' ')[0]} (Incall) · `}
-                    <span id="eta">{etaText || `${etaMin} min`}</span>
+                    <span id="eta" className="tabular">{etaText || `${etaMin} min`}</span>
                   </>
                 ) : (
                   'Service in progress'
                 )}
               </h2>
-              <div className="mut" style={{ marginTop: '4px' }}>
+              <div className="mut tabular" style={{ marginTop: '4px' }}>
                 {currentProvider.t} · {selectedServiceName} ({mode === 'incall' ? 'Incall' : 'Outcall'}) · KES{' '}
                 {selectedPrice} · pay the provider directly
               </div>
@@ -4226,13 +4305,13 @@ export default function App() {
                 </button>
                 <button
                   className="btn ghost sm"
-                  style={{ color: 'var(--warn)' }}
+                  style={{ color: 'var(--warn)', borderColor: 'rgba(254, 44, 85, 0.35)' }}
                   onClick={handleCancelOrEndOrder}
                 >
                   {stage === 'arrive' ? 'Cancel' : 'End'}
                 </button>
               </div>
-            </>
+            </div>
           )}
 
         {user &&
@@ -4241,17 +4320,19 @@ export default function App() {
           !overlay &&
           stage === 'done' &&
           currentProvider && (
-            <>
-              <h1 style={{ textAlign: 'center' }}>All done</h1>
+            <div className="card">
+              <div className="dash-kicker" style={{ textAlign: 'center' }}>Receipt &amp; Rating</div>
+              <h1 style={{ textAlign: 'center', marginTop: '4px' }}>All done</h1>
               <div className="mut" style={{ textAlign: 'center' }}>
                 {currentProvider.n} · {selectedServiceName}
               </div>
               <div
+                className="tabular"
                 style={{
                   textAlign: 'center',
                   fontSize: '30px',
-                  fontWeight: 700,
-                  margin: '8px 0',
+                  fontWeight: 800,
+                  margin: '10px 0 4px',
                 }}
               >
                 KES {selectedPrice + tip}
@@ -4282,191 +4363,215 @@ export default function App() {
                   </button>
                 ))}
               </div>
-              <button className="btn" onClick={handleSaveJob}>
+              <button className="btn" style={{ marginTop: '14px' }} onClick={handleSaveJob}>
                 Done
               </button>
-            </>
+            </div>
           )}
 
         {(activeRole === 'provider' && !myProviderProfile) && (
           <>
-            <h1>Set up your profile</h1>
-            <div className="mut">
-              Fill what you want and click Save profile &amp; go to Wallet directly (no blocking).
-            </div>
-            <input
-              id="pn"
-              className="pop-input"
-              placeholder="Nickname or real name"
-              value={pn}
-              onChange={(e) => setPn(e.target.value)}
-            />
-            <div className="grid" style={{ marginTop: '0' }}>
-              <input
-                id="provider-age"
-                className="pop-input"
-                type="number"
-                inputMode="numeric"
-                min={18}
-                max={99}
-                placeholder="Age (18+)"
-                value={providerAge}
-                onChange={(e) => setProviderAge(e.target.value)}
-              />
-              <input
-                id="provider-tribe-race"
-                className="pop-input"
-                maxLength={60}
-                placeholder="Tribe or race (e.g. Kikuyu, Mixed)"
-                value={providerTribeOrRace}
-                onChange={(e) => setProviderTribeOrRace(e.target.value)}
-              />
-            </div>
-            <textarea
-              id="about"
-              className="pop-textarea"
-              maxLength={500}
-              placeholder="About me (500 characters max)"
-              value={about}
-              onChange={(e) => setAbout(e.target.value.slice(0, 500))}
-            />
-            <div className="mut" style={{ textAlign: 'right', fontSize: '11px', marginTop: '2px' }}>
-              {about.length}/500
-            </div>
-            <div className="grid" style={{ marginTop: '0' }}>
-              <select
-                id="gender"
-                className="pop-select"
-                aria-label="Gender"
-                value={gender}
-                onChange={(e) => setGender(e.target.value)}
-              >
-                {GENDER_OPTIONS.map((gOpt) => (
-                  <option key={gOpt} value={gOpt}>
-                    Gender: {gOpt}
-                  </option>
-                ))}
-              </select>
-              <select
-                id="orientation"
-                className="pop-select"
-                aria-label="Sexual orientation"
-                value={sexualOrientation}
-                onChange={(e) => setSexualOrientation(e.target.value)}
-              >
-                {ORIENTATION_OPTIONS.map((oOpt) => (
-                  <option key={oOpt} value={oOpt}>
-                    Orientation: {oOpt}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <select
-              id="county"
-              className="pop-select"
-              aria-label="County"
-              value={county}
-              onChange={(e) => setCounty(e.target.value)}
-            >
-              {KENYA_COUNTIES.map((cOpt) => (
-                <option key={cOpt} value={cOpt}>
-                  County: {cOpt}
-                </option>
-              ))}
-            </select>
-            <div className="mut" style={{ marginTop: '10px' }}>
-              Cities/Estates where you can find me (add multiple separated by commas or tap below)
-            </div>
-            <input
-              id="city"
-              className="pop-input"
-              style={{ marginTop: '6px' }}
-              placeholder="Cities/Estates where you can find me (e.g. Westlands, Kilimani, Kasarani)"
-              value={city}
-              onChange={(e) => setCity(e.target.value)}
-            />
-            <div className="chips">
-              {ESTATE_SUGGESTIONS.map((est) => {
-                const selected = city
-                  .split(/[,;\n]+/)
-                  .map((s) => s.trim().toLowerCase())
-                  .includes(est.toLowerCase());
-                return (
-                  <button
-                    key={est}
-                    type="button"
-                    className={`chip${selected ? ' on' : ''}`}
-                    onClick={() => setCity((prev) => toggleEstateInString(prev, est))}
-                  >
-                    {selected ? `✓ ${est}` : `+ ${est}`}
-                  </button>
-                );
-              })}
-            </div>
-            <input
-              id="ps"
-              className="pop-input"
-              placeholder="Service offered (e.g. Massage, Barber, Braids)"
-              value={ps}
-              onChange={(e) => setPs(e.target.value)}
-            />
-            <div className="chips">
-              {(['Outcall', 'Incall', 'Both'] as const).map((mOpt) => (
-                <button
-                  key={mOpt}
-                  type="button"
-                  className={`chip${pm === mOpt ? ' on' : ''}`}
-                  onClick={() => setPm(mOpt)}
-                >
-                  {mOpt}
-                </button>
-              ))}
-            </div>
-            {(pm === 'Incall' || pm === 'Both') && (
-              <input
-                id="incall-price"
-                className="pop-input"
-                type="number"
-                inputMode="numeric"
-                placeholder="Incall price (KES)"
-                value={incallPrice}
-                onChange={(e) => setIncallPrice(e.target.value)}
-              />
-            )}
-            {(pm === 'Outcall' || pm === 'Both') && (
-              <input
-                id="outcall-price"
-                className="pop-input"
-                type="number"
-                inputMode="numeric"
-                placeholder="Outcall price (KES)"
-                value={outcallPrice}
-                onChange={(e) => setOutcallPrice(e.target.value)}
-              />
-            )}
-            <input
-              id="ph"
-              className="pop-input"
-              type="tel"
-              placeholder="Mobile number"
-              value={ph}
-              onChange={(e) => setPh(e.target.value)}
-            />
-            <div className="chips">
-              {(['Clients call me', 'Clients WhatsApp me'] as const).map((cOpt) => (
-                <button
-                  key={cOpt}
-                  type="button"
-                  className={`chip${pc === cOpt ? ' on' : ''}`}
-                  onClick={() => setPc(cOpt)}
-                >
-                  {cOpt}
-                </button>
-              ))}
+            <div className="dash-header">
+              <div>
+                <div className="dash-kicker">Provider Onboarding</div>
+                <h1 style={{ margin: 0 }}>Set up your profile</h1>
+                <div className="mut">
+                  Fill what you want and click Save profile &amp; go to Wallet directly (no blocking).
+                </div>
+              </div>
             </div>
 
-            <div className="card" style={{ marginTop: '10px' }}>
-              <b>Optional badges &amp; Live Cum Show</b>
+            <div className="form-section" style={{ marginTop: 0 }}>
+              <div className="form-section-title">Basic Identity</div>
+              <input
+                id="pn"
+                className="pop-input"
+                style={{ marginTop: '4px' }}
+                placeholder="Nickname or real name"
+                value={pn}
+                onChange={(e) => setPn(e.target.value)}
+              />
+              <div className="grid" style={{ marginTop: '8px' }}>
+                <input
+                  id="provider-age"
+                  className="pop-input tabular"
+                  style={{ marginTop: 0 }}
+                  type="number"
+                  inputMode="numeric"
+                  min={18}
+                  max={99}
+                  placeholder="Age (18+)"
+                  value={providerAge}
+                  onChange={(e) => setProviderAge(e.target.value)}
+                />
+                <input
+                  id="provider-tribe-race"
+                  className="pop-input"
+                  style={{ marginTop: 0 }}
+                  maxLength={60}
+                  placeholder="Tribe or race (e.g. Kikuyu, Mixed)"
+                  value={providerTribeOrRace}
+                  onChange={(e) => setProviderTribeOrRace(e.target.value)}
+                />
+              </div>
+              <textarea
+                id="about"
+                className="pop-textarea"
+                maxLength={500}
+                placeholder="About me (500 characters max)"
+                value={about}
+                onChange={(e) => setAbout(e.target.value.slice(0, 500))}
+              />
+              <div className="mut tabular" style={{ textAlign: 'right', fontSize: '11px', marginTop: '3px' }}>
+                {about.length}/500
+              </div>
+              <div className="grid" style={{ marginTop: '6px' }}>
+                <select
+                  id="gender"
+                  className="pop-select"
+                  style={{ marginTop: 0 }}
+                  aria-label="Gender"
+                  value={gender}
+                  onChange={(e) => setGender(e.target.value)}
+                >
+                  {GENDER_OPTIONS.map((gOpt) => (
+                    <option key={gOpt} value={gOpt}>
+                      Gender: {gOpt}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  id="orientation"
+                  className="pop-select"
+                  style={{ marginTop: 0 }}
+                  aria-label="Sexual orientation"
+                  value={sexualOrientation}
+                  onChange={(e) => setSexualOrientation(e.target.value)}
+                >
+                  {ORIENTATION_OPTIONS.map((oOpt) => (
+                    <option key={oOpt} value={oOpt}>
+                      Orientation: {oOpt}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div className="form-section">
+              <div className="form-section-title">Location &amp; Coverage</div>
+              <select
+                id="county"
+                className="pop-select"
+                style={{ marginTop: '4px' }}
+                aria-label="County"
+                value={county}
+                onChange={(e) => setCounty(e.target.value)}
+              >
+                {KENYA_COUNTIES.map((cOpt) => (
+                  <option key={cOpt} value={cOpt}>
+                    County: {cOpt}
+                  </option>
+                ))}
+              </select>
+              <div className="mut" style={{ marginTop: '10px' }}>
+                Cities/Estates where you can find me (add multiple separated by commas or tap below)
+              </div>
+              <input
+                id="city"
+                className="pop-input"
+                style={{ marginTop: '6px' }}
+                placeholder="Cities/Estates where you can find me (e.g. Westlands, Kilimani, Kasarani)"
+                value={city}
+                onChange={(e) => setCity(e.target.value)}
+              />
+              <div className="chips">
+                {ESTATE_SUGGESTIONS.map((est) => {
+                  const selected = city
+                    .split(/[,;\n]+/)
+                    .map((s) => s.trim().toLowerCase())
+                    .includes(est.toLowerCase());
+                  return (
+                    <button
+                      key={est}
+                      type="button"
+                      className={`chip${selected ? ' on' : ''}`}
+                      onClick={() => setCity((prev) => toggleEstateInString(prev, est))}
+                    >
+                      {selected ? `✓ ${est}` : `+ ${est}`}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="form-section">
+              <div className="form-section-title">Services, Pricing &amp; Contact</div>
+              <input
+                id="ps"
+                className="pop-input"
+                style={{ marginTop: '4px' }}
+                placeholder="Service offered (e.g. Massage, Barber, Braids)"
+                value={ps}
+                onChange={(e) => setPs(e.target.value)}
+              />
+              <div className="chips">
+                {(['Outcall', 'Incall', 'Both'] as const).map((mOpt) => (
+                  <button
+                    key={mOpt}
+                    type="button"
+                    className={`chip${pm === mOpt ? ' on' : ''}`}
+                    onClick={() => setPm(mOpt)}
+                  >
+                    {mOpt}
+                  </button>
+                ))}
+              </div>
+              {(pm === 'Incall' || pm === 'Both') && (
+                <input
+                  id="incall-price"
+                  className="pop-input tabular"
+                  type="number"
+                  inputMode="numeric"
+                  placeholder="Incall price (KES)"
+                  value={incallPrice}
+                  onChange={(e) => setIncallPrice(e.target.value)}
+                />
+              )}
+              {(pm === 'Outcall' || pm === 'Both') && (
+                <input
+                  id="outcall-price"
+                  className="pop-input tabular"
+                  type="number"
+                  inputMode="numeric"
+                  placeholder="Outcall price (KES)"
+                  value={outcallPrice}
+                  onChange={(e) => setOutcallPrice(e.target.value)}
+                />
+              )}
+              <input
+                id="ph"
+                className="pop-input tabular"
+                type="tel"
+                placeholder="Mobile number"
+                value={ph}
+                onChange={(e) => setPh(e.target.value)}
+              />
+              <div className="chips">
+                {(['Clients call me', 'Clients WhatsApp me'] as const).map((cOpt) => (
+                  <button
+                    key={cOpt}
+                    type="button"
+                    className={`chip${pc === cOpt ? ' on' : ''}`}
+                    onClick={() => setPc(cOpt)}
+                  >
+                    {cOpt}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="form-section">
+              <div className="form-section-title">Optional badges &amp; Live Cum Show</div>
               <div className="mut">
                 VIP and BDSM appear in the upper-right corner of your profile if selected.
               </div>
@@ -4505,10 +4610,10 @@ export default function App() {
               )}
             </div>
 
-            <div className="card" style={{ marginTop: '10px' }}>
+            <div className="form-section">
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                 <div>
-                  <b>Upload photos ({setupPhotos.length}/2)</b>
+                  <div className="form-section-title" style={{ marginBottom: '2px' }}>Upload photos ({setupPhotos.length}/2)</div>
                   <div className="mut">Optional now · Min 1, max 2 photos</div>
                 </div>
                 <button
@@ -4548,7 +4653,7 @@ export default function App() {
               )}
             </div>
 
-            <button className="btn" onClick={handleSaveProfile}>
+            <button className="btn" style={{ marginTop: '12px' }} onClick={handleSaveProfile}>
               Save profile &amp; go to Wallet
             </button>
             <button
@@ -4572,29 +4677,32 @@ export default function App() {
           overlay === 'cust_chat' &&
           selectedCustomer && (
             <>
-              <div className="row" style={{ border: 0 }}>
-                <button className="chip" onClick={() => setOverlay(null)}>
-                  ‹
-                </button>
-                <div className="av">{selectedCustomer.initials}</div>
-                <div>
-                  <b>{selectedCustomer.name}</b>
-                  <div style={{ fontSize: '12px', color: 'var(--ok)' }}>
-                    {selectedCustomer.distanceM} m away
+              <div className="modal-head">
+                <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0 }}>
+                  <button className="chip" style={{ minHeight: '32px', padding: '4px 10px' }} onClick={() => setOverlay(null)}>
+                    ‹
+                  </button>
+                  <div className="av">{selectedCustomer.initials}</div>
+                  <div style={{ minWidth: 0 }}>
+                    <b>{selectedCustomer.name}</b>
+                    <div className="tabular" style={{ fontSize: '12px', color: 'var(--ok)' }}>
+                      {selectedCustomer.distanceM} m away
+                    </div>
                   </div>
                 </div>
               </div>
-              <div style={{ display: 'flex', flexDirection: 'column' }}>
+              <div style={{ display: 'flex', flexDirection: 'column', padding: '4px 0' }}>
                 {msgs.map((m, idx) => (
                   <div key={idx} className={`bub${m[0] === 'p' ? ' me' : ''}`}>
                     {m[1]}
                   </div>
                 ))}
               </div>
-              <div style={{ display: 'flex', gap: '10px' }}>
+              <div style={{ display: 'flex', gap: '8px', alignItems: 'center', marginTop: '10px' }}>
                 <input
                   ref={msgInputRef}
                   className="pop-input"
+                  style={{ marginTop: 0, flex: 1 }}
                   placeholder="Message customer"
                   value={msgDraft}
                   onChange={(e) => setMsgDraft(e.target.value)}
@@ -4604,7 +4712,7 @@ export default function App() {
                 />
                 <button
                   className="btn"
-                  style={{ width: '52px', marginTop: '10px', fontSize: '20px' }}
+                  style={{ width: '48px', marginTop: 0, fontSize: '20px' }}
                   aria-label="Send"
                   onClick={handleSendCustomerChat}
                 >
@@ -4623,11 +4731,14 @@ export default function App() {
           overlay === 'cust_offer' &&
           selectedCustomer && (
             <>
-              <button className="chip" onClick={() => setOverlay(null)}>
-                ‹ Back
-              </button>
-              <h2 style={{ marginTop: '8px' }}>Offer service to {selectedCustomer.name}</h2>
-              <div className="mut">Select a service to send directly</div>
+              <div className="modal-head">
+                <button className="chip" style={{ minHeight: '32px', padding: '4px 12px' }} onClick={() => setOverlay(null)}>
+                  ‹ Back
+                </button>
+                <div className="dash-kicker" style={{ margin: 0 }}>Direct Offer</div>
+              </div>
+              <h2>Offer service to {selectedCustomer.name}</h2>
+              <div className="mut" style={{ marginBottom: '6px' }}>Select a service to send directly</div>
               {myProviderProfile.sv.map((sItem, i) => (
                 <button
                   key={sItem[0]}
@@ -4660,59 +4771,58 @@ export default function App() {
           !providerExpired &&
           !overlay && (
             <>
-              <div className="row" style={{ border: 0, padding: 0 }}>
-                <div className="grow">
-                  <div className="big" style={{ fontSize: '26px', lineHeight: 1.1 }}>
-                    HABARI,
-                    <br />
-                    {providerFirstName}.
+              <div className="dash-header" style={{ flexDirection: 'column', gap: '10px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', width: '100%', gap: '10px' }}>
+                  <div className="grow">
+                    <div className="dash-kicker">Service Provider</div>
+                    <div className="big" style={{ fontSize: '22px', lineHeight: 1.15 }}>
+                      HABARI, {providerFirstName}.
+                    </div>
+                    <div className="mut tabular" style={{ marginTop: '3px' }}>
+                      {nearbyCustomers.length} nearby customer
+                      {nearbyCustomers.length === 1 ? '' : 's'} · {providerDash.requests.length} new
+                      request{providerDash.requests.length === 1 ? '' : 's'}
+                    </div>
                   </div>
-                  <div className="mut">
-                    {nearbyCustomers.length} nearby customer
-                    {nearbyCustomers.length === 1 ? '' : 's'} · {providerDash.requests.length} new
-                    request{providerDash.requests.length === 1 ? '' : 's'}
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', alignItems: 'flex-end', flexShrink: 0 }}>
+                    {(myProviderProfile.vipBadge ||
+                      myProviderProfile.bdsmBadge ||
+                      myProviderProfile.hasLiveShow) && (
+                      <div className="corner-badges">
+                        {myProviderProfile.vipBadge && <span className="badge-tag badge-vip">VIP</span>}
+                        {myProviderProfile.bdsmBadge && <span className="badge-tag badge-bdsm">BDSM</span>}
+                        {myProviderProfile.hasLiveShow && (
+                          <span className="badge-tag badge-live-show">● LIVE CUM SHOW</span>
+                        )}
+                      </div>
+                    )}
+                    <StarSummaryBadge count={myProviderProfile.starCount ?? 0} />
                   </div>
                 </div>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', alignItems: 'flex-end' }}>
-                  {(myProviderProfile.vipBadge ||
-                    myProviderProfile.bdsmBadge ||
-                    myProviderProfile.hasLiveShow) && (
-                    <div className="corner-badges">
-                      {myProviderProfile.vipBadge && <span className="badge-tag badge-vip">VIP</span>}
-                      {myProviderProfile.bdsmBadge && <span className="badge-tag badge-bdsm">BDSM</span>}
-                      {myProviderProfile.hasLiveShow && (
-                        <span className="badge-tag badge-live-show">● LIVE CUM SHOW</span>
-                      )}
-                    </div>
-                  )}
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                    <StarSummaryBadge count={myProviderProfile.starCount ?? 0} />
-                    <button
-                      className={`chip${providerDash.live ? ' on' : ''}`}
-                      onClick={handleToggleLive}
-                    >
-                      {providerDash.live ? '● Live' : '○ Offline'}
-                    </button>
-                  </div>
-                  <div style={{ display: 'flex', gap: '6px' }}>
-                    <button
-                      className={`chip${user.invisible ? ' on' : ''}`}
-                      onClick={() => handleToggleInvisible(!user.invisible)}
-                    >
-                      {user.invisible ? '🕵️ Invisible On' : '🕵️ Invisible'}
-                    </button>
-                    <button
-                      className={`chip${user.locationOn ? ' on' : ''}`}
-                      onClick={() => handleToggleLocation(!user.locationOn)}
-                    >
-                      {user.locationOn ? '📍 Location On' : '📍 Location Off'}
-                    </button>
-                  </div>
+                <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', width: '100%' }}>
+                  <button
+                    className={`chip${providerDash.live ? ' on' : ''}`}
+                    onClick={handleToggleLive}
+                  >
+                    {providerDash.live ? '● Live' : '○ Offline'}
+                  </button>
+                  <button
+                    className={`chip${user.invisible ? ' on' : ''}`}
+                    onClick={() => handleToggleInvisible(!user.invisible)}
+                  >
+                    {user.invisible ? '🕵️ Invisible On' : '🕵️ Invisible'}
+                  </button>
+                  <button
+                    className={`chip${user.locationOn ? ' on' : ''}`}
+                    onClick={() => handleToggleLocation(!user.locationOn)}
+                  >
+                    {user.locationOn ? '📍 Location On' : '📍 Location Off'}
+                  </button>
                 </div>
               </div>
 
               {geoError && (
-                <div className="card" style={{ marginTop: '10px', border: '1px solid var(--warn)' }}>
+                <div className="alert-card warn">
                   <b style={{ color: 'var(--warn)' }}>Location needed</b>
                   <div className="mut" style={{ marginTop: '4px' }}>
                     {geoError}
@@ -4721,25 +4831,27 @@ export default function App() {
               )}
 
               {user.invisible && (
-                <div className="mut" style={{ marginTop: '6px', color: 'var(--ok)' }}>
-                  Invisible mode is on — your location is not stored or shown to others.
+                <div className="alert-card ok" style={{ padding: '9px 12px', marginTop: '8px' }}>
+                  <div className="mut" style={{ color: 'var(--ok)' }}>
+                    Invisible mode is on — your location is not stored or shown to others.
+                  </div>
                 </div>
               )}
 
               {!user.locationOn && (
-                <div className="card" style={{ marginTop: '10px' }}>
+                <div className="alert-card warn">
                   <b>Mobile location is off</b>
                   <p className="mut" style={{ margin: '4px 0 0' }}>
                     Turn on mobile location to see nearby public customers and appear on the map.
                   </p>
-                  <button className="btn sm" style={{ marginTop: '8px' }} onClick={() => handleToggleLocation(true)}>
+                  <button className="btn sm" style={{ marginTop: '10px' }} onClick={() => handleToggleLocation(true)}>
                     Turn on mobile location
                   </button>
                 </div>
               )}
 
               {providerDash.blacklisted && (
-                <div className="card" style={{ marginTop: '10px', border: '1px solid var(--warn)' }}>
+                <div className="alert-card warn">
                   <b style={{ color: 'var(--warn)' }}>Account blacklisted by Admin</b>
                   <div className="mut" style={{ marginTop: '4px' }}>
                     Your profile is blocked and hidden from public users until Admin removes you from
@@ -4749,9 +4861,9 @@ export default function App() {
               )}
 
               {/* Badges, Live Cum Show Link & Operating Cities/Estates */}
-              <div className="card" style={{ marginTop: '10px' }}>
-                <b>Badges, Live Cum Show &amp; Cities/Estates</b>
-                <div className="mut" style={{ marginTop: '2px' }}>
+              <div className="form-section">
+                <div className="form-section-title">Badges, Live Cum Show &amp; Cities/Estates</div>
+                <div className="mut">
                   Optional badges appear on your profile upper-right corner. Live Cum Show earns 30
                   Coins/min (20 Coins Admin fee).
                 </div>
@@ -4796,7 +4908,7 @@ export default function App() {
                 <button
                   type="button"
                   className="btn ghost sm"
-                  style={{ marginTop: '8px' }}
+                  style={{ marginTop: '10px' }}
                   onClick={handleSaveProviderBadges}
                 >
                   Save badges &amp; estates
@@ -4804,9 +4916,9 @@ export default function App() {
               </div>
 
               {/* Marketing Alert Broadcaster to Public Users */}
-              <div className="card" style={{ marginTop: '10px' }}>
-                <b>Marketing Alert (Notify Public Users)</b>
-                <div className="mut" style={{ marginTop: '2px' }}>
+              <div className="form-section">
+                <div className="form-section-title">Marketing Alert (Notify Public Users)</div>
+                <div className="mut">
                   Post a notification alert asking available public users to come for a service.
                 </div>
                 <div className="chips">
@@ -4819,7 +4931,7 @@ export default function App() {
                       key={preset}
                       type="button"
                       className="chip"
-                      style={{ minHeight: '32px', padding: '4px 10px', fontSize: '12px' }}
+                      style={{ minHeight: '30px', padding: '4px 10px', fontSize: '11.5px' }}
                       onClick={() => setMarketingDraft(preset)}
                     >
                       {preset}
@@ -4836,7 +4948,7 @@ export default function App() {
                 <button
                   type="button"
                   className="btn sm"
-                  style={{ marginTop: '8px' }}
+                  style={{ marginTop: '10px' }}
                   onClick={handleSendMarketingAlert}
                 >
                   Post Marketing Alert
@@ -4844,13 +4956,13 @@ export default function App() {
               </div>
 
               {providerDash.subscribed && !providerDash.posted && (
-                <div className="card" style={{ marginTop: '10px', border: '1px solid var(--ok)' }}>
+                <div className="alert-card ok">
                   <b style={{ color: 'var(--ok)' }}>Final Step: POST to Map &amp; Provider List</b>
                   <div className="mut" style={{ marginTop: '4px' }}>
                     Your subscription is active! Click POST so public users within 100 m see you on
                     the map, watch you move live, and order you.
                   </div>
-                  <button className="btn sm" style={{ marginTop: '8px' }} onClick={handlePostToMap}>
+                  <button className="btn sm" style={{ marginTop: '10px' }} onClick={handlePostToMap}>
                     POST
                   </button>
                 </div>
@@ -4860,6 +4972,7 @@ export default function App() {
               <div className="card" style={{ marginTop: '10px' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <div>
+                    <div className="dash-kicker">Portfolio</div>
                     <b>Your photos ({myProviderProfile.photoCount}/2)</b>
                     <div className="mut">
                       {myProviderProfile.photoCount}/2 uploaded (min 1, max 2 photos)
@@ -4902,47 +5015,59 @@ export default function App() {
               {/* Nearby Public Customers */}
               {user.locationOn && (
                 <>
-                  <h2 style={{ marginTop: '14px' }}>Nearby customers</h2>
+                  <div className="section-head">
+                    <h2>Nearby customers</h2>
+                    <span className="section-count">{nearbyCustomers.length}</span>
+                  </div>
                   {nearbyCustomers.length ? (
-                    nearbyCustomers.map((c) => (
-                      <div className="row" key={c.id}>
-                        <div className="av">{c.initials}</div>
-                        <div className="grow">
-                          <b>{c.name}</b>
-                          <div className="mut">
-                            {c.distanceM} m away
-                            {c.wantedService ? ` · Wants: ${c.wantedService}` : ''}
-                            {c.proposedPrice ? ` · KES ${c.proposedPrice}` : ''}
-                            {c.revealPhone && c.phone ? ` · 📞 ${c.phone}` : ' · Phone hidden'}
+                    <div className="list-group">
+                      {nearbyCustomers.map((c) => (
+                        <div className="row" key={c.id}>
+                          <div className="av">{c.initials}</div>
+                          <div className="grow">
+                            <b>{c.name}</b>
+                            <div className="mut tabular">
+                              {c.distanceM} m away
+                              {c.wantedService ? ` · Wants: ${c.wantedService}` : ''}
+                              {c.proposedPrice ? ` · KES ${c.proposedPrice}` : ''}
+                              {c.revealPhone && c.phone ? ` · 📞 ${c.phone}` : ' · Phone hidden'}
+                            </div>
+                          </div>
+                          <div style={{ display: 'flex', gap: '6px', flexShrink: 0 }}>
+                            <button
+                              className="chip"
+                              style={{ minHeight: '32px', padding: '4px 10px' }}
+                              onClick={() => handleOpenCustomerChat(c)}
+                            >
+                              Chat
+                            </button>
+                            <button
+                              className="chip on"
+                              style={{ minHeight: '32px', padding: '4px 10px' }}
+                              onClick={() => {
+                                setSelectedCustomer(c);
+                                setOfferSvcIdx(0);
+                                setOverlay('cust_offer');
+                              }}
+                            >
+                              Offer
+                            </button>
                           </div>
                         </div>
-                        <button
-                          className="chip"
-                          onClick={() => handleOpenCustomerChat(c)}
-                        >
-                          Chat
-                        </button>
-                        <button
-                          className="chip on"
-                          onClick={() => {
-                            setSelectedCustomer(c);
-                            setOfferSvcIdx(0);
-                            setOverlay('cust_offer');
-                          }}
-                        >
-                          Offer
-                        </button>
-                      </div>
-                    ))
+                      ))}
+                    </div>
                   ) : (
-                    <p className="mut">No public customers with location on nearby.</p>
+                    <div className="card">
+                      <div className="mut">No public customers with location on nearby.</div>
+                    </div>
                   )}
                 </>
               )}
 
-              <div className="card" style={{ marginTop: '10px' }}>
+              <div className="card" style={{ marginTop: '14px' }}>
+                <div className="dash-kicker">Performance</div>
                 <div className="mut">Earned this week (paid outside platform)</div>
-                <div className="big" style={{ fontSize: '28px' }}>
+                <div className="big" style={{ fontSize: '26px', marginTop: '2px' }}>
                   KES {providerDash.earnings.toLocaleString()}
                 </div>
                 <div className="wk">
@@ -4955,43 +5080,51 @@ export default function App() {
                 </div>
               </div>
               <div className="grid">
-                <div className="card">
+                <div className="stat-card">
                   <div className="mut">Jobs</div>
                   <div className="big">{providerDash.jobs}</div>
                 </div>
-                <div className="card">
+                <div className="stat-card">
                   <div className="mut">Rating</div>
                   <div className="big">{providerDash.rating.toFixed(1)}</div>
                 </div>
-                <div className="card">
+                <div className="stat-card">
                   <div className="mut">Plan</div>
                   <div className="big">{providerDash.daysLeft}d</div>
                 </div>
               </div>
-              <h2 style={{ marginTop: '14px' }}>New requests</h2>
+
+              <div className="section-head">
+                <h2>New requests</h2>
+                <span className="section-count">{providerDash.requests.length}</span>
+              </div>
               {providerDash.requests.length ? (
-                providerDash.requests.map((q) => (
-                  <div className="row" key={q.id}>
-                    <div className="av">{q.i}</div>
-                    <div className="grow">
-                      <b>{q.n}</b>
-                      <div className="mut">
-                        {q.s} · {q.d}
-                        {q.clientPhone ? ` · 📞 ${q.clientPhone}` : ''}
+                <div className="list-group">
+                  {providerDash.requests.map((q) => (
+                    <div className="row" key={q.id}>
+                      <div className="av">{q.i}</div>
+                      <div className="grow">
+                        <b>{q.n}</b>
+                        <div className="mut tabular">
+                          {q.s} · {q.d}
+                          {q.clientPhone ? ` · 📞 ${q.clientPhone}` : ''}
+                        </div>
                       </div>
+                      <b className="tabular">KES {q.p}</b>
+                      <button
+                        className="btn sm"
+                        style={{ width: 'auto', padding: '0 14px', minHeight: '34px', height: '34px' }}
+                        onClick={() => handleAcceptRequest(q)}
+                      >
+                        Accept
+                      </button>
                     </div>
-                    <b>KES {q.p}</b>
-                    <button
-                      className="btn sm"
-                      style={{ width: 'auto', padding: '0 16px' }}
-                      onClick={() => handleAcceptRequest(q)}
-                    >
-                      Accept
-                    </button>
-                  </div>
-                ))
+                  ))}
+                </div>
               ) : (
-                <p className="mut">No new requests. Stay live to be found.</p>
+                <div className="card">
+                  <div className="mut">No new requests. Stay live to be found.</div>
+                </div>
               )}
             </>
           )}
@@ -4999,9 +5132,14 @@ export default function App() {
         {user && activeRole === 'provider' && myProviderProfile && tab === 'wal' && (
           <>
             {providerExpired && agencyOwnerPanel}
-            <h1>My wallet</h1>
+            <div className="dash-header" style={providerExpired ? { marginTop: '14px' } : undefined}>
+              <div>
+                <div className="dash-kicker">Private Account</div>
+                <h1 style={{ margin: 0 }}>My wallet</h1>
+              </div>
+            </div>
             {providerDash.blacklisted && (
-              <div className="card" style={{ marginBottom: '10px', border: '1px solid var(--warn)' }}>
+              <div className="alert-card warn" style={{ marginTop: 0, marginBottom: '10px' }}>
                 <b style={{ color: 'var(--warn)' }}>Account blacklisted by Admin</b>
                 <div className="mut" style={{ marginTop: '4px' }}>
                   You are currently hidden from public users until Admin unblocks your profile.
@@ -5009,7 +5147,7 @@ export default function App() {
               </div>
             )}
             {providerExpired && (
-              <div className="card" style={{ marginBottom: '10px', border: '1px solid var(--warn)' }}>
+              <div className="alert-card warn" style={{ marginTop: 0, marginBottom: '10px' }}>
                 <b style={{ color: 'var(--warn)' }}>Subscription required / expired</b>
                 <div className="mut" style={{ marginTop: '4px' }}>
                   Only Wallet and Alerts are accessible until you subscribe (KES {subCost}/mo). Public
@@ -5017,14 +5155,14 @@ export default function App() {
                 </div>
               </div>
             )}
-            <div className="card">
+            <div className="stat-card">
               <div className="mut">Private wallet balance (1 Coin = KES 1)</div>
-              <div className="big" style={{ fontSize: '28px' }}>
-                KES {providerDash.balance} · 🪙 {providerDash.balance} Coins
+              <div className="big" style={{ fontSize: '26px', marginTop: '4px' }}>
+                KES {providerDash.balance.toLocaleString()} · 🪙 {providerDash.balance.toLocaleString()} Coins
               </div>
               <div
                 className="mut"
-                style={{ color: providerDash.subscribed ? 'var(--ok)' : 'var(--warn)' }}
+                style={{ marginTop: '4px', fontWeight: 600, color: providerDash.subscribed ? 'var(--ok)' : 'var(--warn)' }}
               >
                 {providerDash.subscribed
                   ? `Subscription active · ${providerDash.daysLeft} days left`
@@ -5033,17 +5171,17 @@ export default function App() {
             </div>
             <div
               className="card"
-              style={{ display: 'flex', justifyContent: 'space-between', marginTop: '10px' }}
+              style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '10px' }}
             >
-              <span>Monthly subscription</span>
-              <b>KES {subCost} ({subCost} Coins)</b>
+              <span className="mut" style={{ fontWeight: 600 }}>Monthly subscription</span>
+              <b className="tabular">KES {subCost} ({subCost} Coins)</b>
             </div>
             <p className="mut" style={{ marginTop: '10px' }}>
               Deposit via manual M-Pesa or receive coin gifts from clients. Coins credit your
               wallet automatically (1 Coin = KES 1) and can pay subscriptions or be withdrawn into cash.
             </p>
             {(providerDash.balance ?? 0) < subCost && (
-              <div className="card" style={{ marginTop: '10px', border: '1px solid var(--warn)' }}>
+              <div className="alert-card warn">
                 <b style={{ color: 'var(--warn)' }}>
                   {(providerDash.balance ?? 0) <= 0
                     ? 'Wallet is 0 Coins — Deposit required'
@@ -5074,8 +5212,8 @@ export default function App() {
               </button>
             </div>
             <button
-              className="btn ghost"
-              style={{ marginTop: '10px', opacity: providerDash.balance >= 50 ? 1 : 0.5 }}
+              className="btn ghost sm"
+              style={{ marginTop: '8px', opacity: providerDash.balance >= 50 ? 1 : 0.5 }}
               onClick={() => {
                 setWithdrawPhone(myProviderProfile.ph || '');
                 setWithdrawAmount(String(Math.min(250, Math.max(50, providerDash.balance || 50))));
@@ -5087,11 +5225,8 @@ export default function App() {
 
             {providerDash.subscribed && (
               <div
-                className="card"
-                style={{
-                  marginTop: '12px',
-                  border: providerDash.posted ? '1px solid var(--ok)' : '1px solid var(--acc)',
-                }}
+                className={`alert-card ${providerDash.posted ? 'ok' : 'info'}`}
+                style={{ marginTop: '12px' }}
               >
                 <b style={{ color: providerDash.posted ? 'var(--ok)' : 'var(--acc)' }}>
                   {providerDash.posted
@@ -5109,8 +5244,8 @@ export default function App() {
                 </div>
                 <button
                   type="button"
-                  className="btn"
-                  style={{ marginTop: '10px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px' }}
+                  className="btn sm"
+                  style={{ marginTop: '10px' }}
                   onClick={handlePostToMap}
                 >
                   <span aria-hidden="true">📤</span>{' '}
@@ -5127,72 +5262,89 @@ export default function App() {
 
             {myCoinTransfers.length > 0 && (
               <>
-                <h2 style={{ marginTop: '14px' }}>Coin gifts received</h2>
-                {myCoinTransfers.map((ct) => (
-                  <div className="row" key={ct.id}>
-                    <div className="grow">
-                      <b>From {ct.fromName}</b>
-                      <div className="mut">
-                        {ct.message ? `${ct.message} · ` : ''}
-                        {new Date(ct.createdAt).toLocaleString()}
+                <div className="section-head">
+                  <h2>Coin gifts received</h2>
+                  <span className="section-count">{myCoinTransfers.length}</span>
+                </div>
+                <div className="list-group">
+                  {myCoinTransfers.map((ct) => (
+                    <div className="row" key={ct.id}>
+                      <div className="grow">
+                        <b>From {ct.fromName}</b>
+                        <div className="mut tabular">
+                          {ct.message ? `${ct.message} · ` : ''}
+                          {new Date(ct.createdAt).toLocaleString()}
+                        </div>
                       </div>
+                      <b className="tabular" style={{ color: 'var(--ok)' }}>+{ct.coins} Coins</b>
                     </div>
-                    <b style={{ color: 'var(--ok)' }}>+{ct.coins} Coins</b>
-                  </div>
-                ))}
+                  ))}
+                </div>
               </>
             )}
 
             {myWithdrawals.length > 0 && (
               <>
-                <h2 style={{ marginTop: '14px' }}>Cash withdrawals</h2>
-                {myWithdrawals.map((wd) => (
-                  <div className="row" key={wd.id}>
-                    <div className="grow">
-                      <b>M-Pesa {wd.phone}</b>
-                      <div className="mut">{wd.t}</div>
-                    </div>
-                    <div style={{ textAlign: 'right' }}>
-                      <b>KES {wd.amount}</b>
-                      <div
-                        className="mut"
-                        style={{ color: wd.status === 'paid' ? 'var(--ok)' : 'var(--mut)' }}
-                      >
-                        {wd.status}
+                <div className="section-head">
+                  <h2>Cash withdrawals</h2>
+                  <span className="section-count">{myWithdrawals.length}</span>
+                </div>
+                <div className="list-group">
+                  {myWithdrawals.map((wd) => (
+                    <div className="row" key={wd.id}>
+                      <div className="grow">
+                        <b className="tabular">M-Pesa {wd.phone}</b>
+                        <div className="mut tabular">{wd.t}</div>
+                      </div>
+                      <div style={{ textAlign: 'right' }}>
+                        <b className="tabular">KES {wd.amount}</b>
+                        <div
+                          className="mut"
+                          style={{ fontWeight: 700, textTransform: 'capitalize', color: wd.status === 'paid' ? 'var(--ok)' : 'var(--mut)' }}
+                        >
+                          {wd.status}
+                        </div>
                       </div>
                     </div>
-                  </div>
-                ))}
+                  ))}
+                </div>
               </>
             )}
 
             {myDeposits.length > 0 && (
               <>
-                <h2 style={{ marginTop: '14px' }}>Deposit history</h2>
-                {myDeposits.map((dep) => (
-                  <div className="row" key={dep.id}>
-                    <div className="grow">
-                      <b>{dep.c}</b>
-                      <div className="mut">{dep.t}</div>
-                    </div>
-                    <div style={{ textAlign: 'right' }}>
-                      <b>KES {dep.amount}</b>
-                      <div
-                        className="mut"
-                        style={{
-                          color:
-                            dep.status === 'approved'
-                              ? 'var(--ok)'
-                              : dep.status === 'rejected'
-                                ? 'var(--warn)'
-                                : 'var(--mut)',
-                        }}
-                      >
-                        {dep.status}
+                <div className="section-head">
+                  <h2>Deposit history</h2>
+                  <span className="section-count">{myDeposits.length}</span>
+                </div>
+                <div className="list-group">
+                  {myDeposits.map((dep) => (
+                    <div className="row" key={dep.id}>
+                      <div className="grow">
+                        <b className="mono">{dep.c}</b>
+                        <div className="mut tabular">{dep.t}</div>
+                      </div>
+                      <div style={{ textAlign: 'right' }}>
+                        <b className="tabular">KES {dep.amount}</b>
+                        <div
+                          className="mut"
+                          style={{
+                            fontWeight: 700,
+                            textTransform: 'capitalize',
+                            color:
+                              dep.status === 'approved'
+                                ? 'var(--ok)'
+                                : dep.status === 'rejected'
+                                  ? 'var(--warn)'
+                                  : 'var(--mut)',
+                          }}
+                        >
+                          {dep.status}
+                        </div>
                       </div>
                     </div>
-                  </div>
-                ))}
+                  ))}
+                </div>
               </>
             )}
           </>
@@ -5200,9 +5352,10 @@ export default function App() {
 
         {user && activeRole === 'provider' && myProviderProfile && tab === 'notif' && (
           <>
-            <div className="row" style={{ border: 0, padding: 0 }}>
+            <div className="dash-header">
               <div className="grow">
-                <h1>Alerts</h1>
+                <div className="dash-kicker">Inbox &amp; Billing</div>
+                <h1 style={{ margin: 0 }}>Alerts</h1>
                 <div className="mut">Payment approvals &amp; subscription updates</div>
               </div>
               {unreadNotifCount > 0 && (
@@ -5212,79 +5365,80 @@ export default function App() {
               )}
             </div>
             {notifications.length ? (
-              notifications.map((n) => {
-                const telHref = sanitizeTelHref(n.customerPhone);
-                return (
-                  <div className="row" key={n.id} style={{ alignItems: 'flex-start' }}>
-                    <div className="grow">
-                      <b>
-                        {!n.is_read && <span style={{ color: 'var(--acc)' }}>● </span>}
-                        {n.title}
-                      </b>
-                      <div className="mut" style={{ marginTop: '2px' }}>
-                        {n.body}
-                      </div>
-                      <div className="mut" style={{ fontSize: '11px', marginTop: '2px' }}>
-                        {new Date(n.created_at).toLocaleString()}
-                      </div>
-                      {(telHref || n.customerUserId) && (
-                        <div className="chips" style={{ marginTop: '6px' }}>
-                          {telHref && (
-                            <a
-                              href={telHref}
-                              className="chip on"
-                              style={{
-                                textDecoration: 'none',
-                                display: 'inline-flex',
-                                alignItems: 'center',
-                                minHeight: '32px',
-                                padding: '4px 12px',
-                              }}
-                            >
-                              📞 Call {n.customerPhone}
-                            </a>
-                          )}
-                          {n.customerUserId && (
-                            <button
-                              type="button"
-                              className="chip"
-                              style={{ minHeight: '32px', padding: '4px 12px' }}
-                              onClick={() =>
-                                handleOpenCustomerChat({
-                                  id: n.customerUserId!,
-                                  name: n.customerName || 'Public User',
-                                  initials: n.customerInitials || 'PU',
-                                  distanceM: n.distanceM ?? 0,
-                                  lat: n.lat ?? userLat,
-                                  lng: n.lng ?? userLng,
-                                  revealPhone: Boolean(n.customerPhone),
-                                  phone: n.customerPhone || null,
-                                  wantedService: n.wantedService || '',
-                                  proposedPrice:
-                                    typeof n.proposedPrice === 'number' ? n.proposedPrice : null,
-                                })
-                              }
-                            >
-                              💬 Chat
-                            </button>
-                          )}
+              <div className="list-group">
+                {notifications.map((n) => {
+                  const telHref = sanitizeTelHref(n.customerPhone);
+                  return (
+                    <div className="row" key={n.id} style={{ alignItems: 'flex-start' }}>
+                      <div className="grow">
+                        <b>
+                          {!n.is_read && <span style={{ color: 'var(--acc)' }}>● </span>}
+                          {n.title}
+                        </b>
+                        <div className="mut" style={{ marginTop: '3px' }}>
+                          {n.body}
                         </div>
-                      )}
+                        <div className="mut tabular" style={{ fontSize: '11px', marginTop: '3px' }}>
+                          {new Date(n.created_at).toLocaleString()}
+                        </div>
+                        {(telHref || n.customerUserId) && (
+                          <div className="chips" style={{ marginTop: '8px' }}>
+                            {telHref && (
+                              <a
+                                href={telHref}
+                                className="chip on"
+                                style={{
+                                  textDecoration: 'none',
+                                  minHeight: '32px',
+                                  padding: '4px 12px',
+                                }}
+                              >
+                                📞 Call {n.customerPhone}
+                              </a>
+                            )}
+                            {n.customerUserId && (
+                              <button
+                                type="button"
+                                className="chip"
+                                style={{ minHeight: '32px', padding: '4px 12px' }}
+                                onClick={() =>
+                                  handleOpenCustomerChat({
+                                    id: n.customerUserId!,
+                                    name: n.customerName || 'Public User',
+                                    initials: n.customerInitials || 'PU',
+                                    distanceM: n.distanceM ?? 0,
+                                    lat: n.lat ?? userLat,
+                                    lng: n.lng ?? userLng,
+                                    revealPhone: Boolean(n.customerPhone),
+                                    phone: n.customerPhone || null,
+                                    wantedService: n.wantedService || '',
+                                    proposedPrice:
+                                      typeof n.proposedPrice === 'number' ? n.proposedPrice : null,
+                                  })
+                                }
+                              >
+                                💬 Chat
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </div>
                     </div>
-                  </div>
-                );
-              })
+                  );
+                })}
+              </div>
             ) : (
-              <p className="mut" style={{ marginTop: '10px' }}>
-                No notifications yet.
-              </p>
+              <div className="card">
+                <div className="mut">No notifications yet.</div>
+              </div>
             )}
           </>
         )}
 
         {user && activeRole === 'admin' && !adminStatus.unlocked && (
-          <>
-            <h1>{adminStatus.configured ? 'Admin access' : 'Claim admin access'}</h1>
+          <div className="form-section" style={{ marginTop: '2px' }}>
+            <div className="dash-kicker">Restricted Console</div>
+            <h1 style={{ margin: '2px 0 4px' }}>{adminStatus.configured ? 'Admin access' : 'Claim admin access'}</h1>
             <div className="mut">
               {adminStatus.configured
                 ? 'Enter the admin passcode to authenticate and approve M-Pesa deposits.'
@@ -5292,6 +5446,7 @@ export default function App() {
             </div>
             <input
               className="pop-input"
+              style={{ marginTop: '12px' }}
               type="password"
               placeholder={
                 adminStatus.configured ? 'Admin passcode' : 'Choose admin passcode (4+ chars)'
@@ -5302,15 +5457,23 @@ export default function App() {
                 if (e.key === 'Enter') handleAdminUnlock();
               }}
             />
-            <button className="btn" onClick={handleAdminUnlock}>
+            <button className="btn" style={{ marginTop: '12px' }} onClick={handleAdminUnlock}>
               {adminStatus.configured ? 'Unlock deposits' : 'Set passcode & open'}
             </button>
-          </>
+          </div>
         )}
 
         {user && activeRole === 'admin' && adminStatus.unlocked && (
           <>
-            <h1>Admin dashboard</h1>
+            <div className="dash-header" style={{ marginBottom: '8px' }}>
+              <div>
+                <div className="dash-kicker">Control Center</div>
+                <h1 style={{ margin: 0 }}>Admin dashboard</h1>
+              </div>
+              <span className="badge-tag" style={{ background: 'rgba(37,244,238,0.12)', color: 'var(--ok)', border: '1px solid rgba(37,244,238,0.35)' }}>
+                UNLOCKED
+              </span>
+            </div>
             <div className="seg" role="tablist" aria-label="Admin sections">
               <button
                 type="button"
@@ -5338,129 +5501,144 @@ export default function App() {
             {adminSubTab === 'providers' && (
               <>
                 <div className="grid">
-                  <div className="card">
+                  <div className="stat-card">
                     <div className="mut">Provider pending</div>
                     <div className="big">{adminStats.pendingProviders}</div>
                   </div>
-                  <div className="card">
+                  <div className="stat-card">
                     <div className="mut">Active</div>
-                    <div className="big">{adminStats.active}</div>
+                    <div className="big" style={{ color: 'var(--ok)' }}>{adminStats.active}</div>
                   </div>
                 </div>
                 <div className="grid">
-                  <div className="card">
+                  <div className="stat-card">
                     <div className="mut">Blacklisted</div>
                     <div className="big" style={{ color: 'var(--warn)' }}>
                       {adminStats.blacklisted}
                     </div>
                   </div>
-                  <div className="card">
+                  <div className="stat-card">
                     <div className="mut">Expired / Inactive</div>
                     <div className="big">{adminStats.suspended}</div>
                   </div>
                 </div>
 
-                <h2 style={{ marginTop: '14px' }}>Service provider deposit approvals</h2>
+                <div className="section-head">
+                  <h2>Service provider deposit approvals</h2>
+                  <span className="section-count">{adminProviderDeposits.length}</span>
+                </div>
                 {adminProviderDeposits.length ? (
-                  adminProviderDeposits.map((d) => (
-                    <div className="row" style={{ flexWrap: 'wrap' }} key={d.id}>
-                      <div className="grow">
-                        <b>{d.n}</b>
-                        <div className="mut">
-                          Provider wallet · {d.c} · {d.t}
+                  <div className="list-group">
+                    {adminProviderDeposits.map((d) => (
+                      <div className="row" style={{ flexWrap: 'wrap' }} key={d.id}>
+                        <div className="grow">
+                          <b>{d.n}</b>
+                          <div className="mut tabular">
+                            Provider wallet · <span className="mono">{d.c}</span> · {d.t}
+                          </div>
+                        </div>
+                        <b className="tabular">KES {d.amount}</b>
+                        <div className="row-actions">
+                          <button className="btn sm" onClick={() => handleResolveDeposit(d.id, true)}>
+                            Approve
+                          </button>
+                          <button
+                            className="btn ghost sm"
+                            onClick={() => handleResolveDeposit(d.id, false)}
+                          >
+                            Decline
+                          </button>
                         </div>
                       </div>
-                      <b>KES {d.amount}</b>
-                      <div style={{ display: 'flex', gap: '8px', width: '100%' }}>
-                        <button className="btn sm" onClick={() => handleResolveDeposit(d.id, true)}>
-                          Approve
-                        </button>
-                        <button
-                          className="btn ghost sm"
-                          onClick={() => handleResolveDeposit(d.id, false)}
-                        >
-                          Decline
-                        </button>
-                      </div>
-                    </div>
-                  ))
+                    ))}
+                  </div>
                 ) : (
-                  <p className="mut" style={{ marginTop: '8px' }}>
-                    No pending service provider deposits.
-                  </p>
+                  <div className="card">
+                    <div className="mut">No pending service provider deposits.</div>
+                  </div>
                 )}
 
                 {adminWithdrawals.length > 0 && (
                   <>
-                    <h2 style={{ marginTop: '14px' }}>Cash withdrawals</h2>
-                    {adminWithdrawals.map((wd) => (
-                      <div className="row" key={wd.id}>
-                        <div className="grow">
-                          <b>{wd.providerName}</b>
-                          <div className="mut">
-                            {wd.phone} · {wd.t}
+                    <div className="section-head">
+                      <h2>Cash withdrawals</h2>
+                      <span className="section-count">{adminWithdrawals.length}</span>
+                    </div>
+                    <div className="list-group">
+                      {adminWithdrawals.map((wd) => (
+                        <div className="row" key={wd.id}>
+                          <div className="grow">
+                            <b>{wd.providerName}</b>
+                            <div className="mut tabular">
+                              {wd.phone} · {wd.t}
+                            </div>
                           </div>
+                          <b className="tabular">KES {wd.amount}</b>
+                          <button
+                            className="chip on"
+                            onClick={() => handleCompleteWithdrawal(wd.id)}
+                          >
+                            Mark paid
+                          </button>
                         </div>
-                        <b>KES {wd.amount}</b>
-                        <button
-                          className="chip on"
-                          onClick={() => handleCompleteWithdrawal(wd.id)}
-                        >
-                          Mark paid
-                        </button>
-                      </div>
-                    ))}
+                      ))}
+                    </div>
                   </>
                 )}
 
                 {adminProviders.length > 0 && (
                   <>
-                    <h2 style={{ marginTop: '14px' }}>Service providers</h2>
-                    {adminProviders.map((ap) => (
-                      <div className="row" style={{ flexWrap: 'wrap' }} key={ap.id}>
-                        <div className="grow">
-                          <b>
-                            {ap.n}{' '}
-                            {ap.blacklisted && (
-                              <span style={{ color: 'var(--warn)', fontSize: '12px' }}>
-                                (Blacklisted)
-                              </span>
+                    <div className="section-head">
+                      <h2>Service providers</h2>
+                      <span className="section-count">{adminProviders.length}</span>
+                    </div>
+                    <div className="list-group">
+                      {adminProviders.map((ap) => (
+                        <div className="row" style={{ flexWrap: 'wrap' }} key={ap.id}>
+                          <div className="grow">
+                            <b>
+                              {ap.n}{' '}
+                              {ap.blacklisted && (
+                                <span style={{ color: 'var(--warn)', fontSize: '12px' }}>
+                                  (Blacklisted)
+                                </span>
+                              )}
+                            </b>
+                            <div className="mut tabular">
+                              {ap.t} · Wallet KES {ap.balance.toLocaleString()} · {ap.photoCount} photos
+                            </div>
+                          </div>
+                          <div style={{ display: 'flex', gap: '6px' }}>
+                            {ap.blacklisted ? (
+                              <button
+                                className="chip"
+                                style={{ color: 'var(--ok)', borderColor: 'var(--ok)' }}
+                                onClick={() => handleToggleBlacklistProvider(ap.id, false)}
+                              >
+                                Unblock
+                              </button>
+                            ) : (
+                              <button
+                                className="chip"
+                                style={{ color: 'var(--warn)', borderColor: 'var(--warn)' }}
+                                onClick={() => handleToggleBlacklistProvider(ap.id, true)}
+                              >
+                                Blacklist
+                              </button>
                             )}
-                          </b>
-                          <div className="mut">
-                            {ap.t} · Wallet KES {ap.balance} · {ap.photoCount} photos
+                            {!ap.blacklisted && ap.subscribed && (
+                              <button
+                                className="chip"
+                                style={{ color: 'var(--mut)', borderColor: 'var(--line)' }}
+                                onClick={() => handleExpireProvider(ap.id)}
+                              >
+                                Expire
+                              </button>
+                            )}
                           </div>
                         </div>
-                        <div style={{ display: 'flex', gap: '6px' }}>
-                          {ap.blacklisted ? (
-                            <button
-                              className="chip"
-                              style={{ color: 'var(--ok)', borderColor: 'var(--ok)' }}
-                              onClick={() => handleToggleBlacklistProvider(ap.id, false)}
-                            >
-                              Unblock
-                            </button>
-                          ) : (
-                            <button
-                              className="chip"
-                              style={{ color: 'var(--warn)', borderColor: 'var(--warn)' }}
-                              onClick={() => handleToggleBlacklistProvider(ap.id, true)}
-                            >
-                              Blacklist
-                            </button>
-                          )}
-                          {!ap.blacklisted && ap.subscribed && (
-                            <button
-                              className="chip"
-                              style={{ color: 'var(--mut)', borderColor: 'var(--line)' }}
-                              onClick={() => handleExpireProvider(ap.id)}
-                            >
-                              Expire
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    ))}
+                      ))}
+                    </div>
                   </>
                 )}
               </>
@@ -5469,81 +5647,91 @@ export default function App() {
             {adminSubTab === 'public' && (
               <>
                 <div className="grid">
-                  <div className="card">
+                  <div className="stat-card">
                     <div className="mut">Public coin pending</div>
                     <div className="big">{adminStats.pendingPublic}</div>
                   </div>
-                  <div className="card">
+                  <div className="stat-card">
                     <div className="mut">Public wallets</div>
                     <div className="big">{adminPublicUsers.length}</div>
                   </div>
                 </div>
 
-                <h2 style={{ marginTop: '14px' }}>Public user deposit approvals</h2>
+                <div className="section-head">
+                  <h2>Public user deposit approvals</h2>
+                  <span className="section-count">{adminPublicDeposits.length}</span>
+                </div>
                 {adminPublicDeposits.length ? (
-                  adminPublicDeposits.map((d) => (
-                    <div className="row" style={{ flexWrap: 'wrap' }} key={d.id}>
-                      <div className="grow">
-                        <b>{d.n}</b>
-                        <div className="mut">
-                          Public coins (1 Coin = KES 1) · {d.c} · {d.t}
+                  <div className="list-group">
+                    {adminPublicDeposits.map((d) => (
+                      <div className="row" style={{ flexWrap: 'wrap' }} key={d.id}>
+                        <div className="grow">
+                          <b>{d.n}</b>
+                          <div className="mut tabular">
+                            Public coins (1 Coin = KES 1) · <span className="mono">{d.c}</span> · {d.t}
+                          </div>
+                        </div>
+                        <b className="tabular">
+                          {d.amount} Coins (KES {d.amount})
+                        </b>
+                        <div className="row-actions">
+                          <button className="btn sm" onClick={() => handleResolveDeposit(d.id, true)}>
+                            Approve
+                          </button>
+                          <button
+                            className="btn ghost sm"
+                            onClick={() => handleResolveDeposit(d.id, false)}
+                          >
+                            Decline
+                          </button>
                         </div>
                       </div>
-                      <b>
-                        {d.amount} Coins (KES {d.amount})
-                      </b>
-                      <div style={{ display: 'flex', gap: '8px', width: '100%' }}>
-                        <button className="btn sm" onClick={() => handleResolveDeposit(d.id, true)}>
-                          Approve
-                        </button>
-                        <button
-                          className="btn ghost sm"
-                          onClick={() => handleResolveDeposit(d.id, false)}
-                        >
-                          Decline
-                        </button>
-                      </div>
-                    </div>
-                  ))
+                    ))}
+                  </div>
                 ) : (
-                  <p className="mut" style={{ marginTop: '8px' }}>
-                    No pending public user coin deposits.
-                  </p>
+                  <div className="card">
+                    <div className="mut">No pending public user coin deposits.</div>
+                  </div>
                 )}
 
-                <h2 style={{ marginTop: '14px' }}>Public user coin wallets</h2>
+                <div className="section-head">
+                  <h2>Public user coin wallets</h2>
+                  <span className="section-count">{adminPublicUsers.length}</span>
+                </div>
                 {adminPublicUsers.length ? (
-                  adminPublicUsers.map((pu) => (
-                    <div className="row" key={pu.id}>
-                      <div className="grow">
-                        <b>
-                          {pu.name}{' '}
-                          {pu.isGuest && (
-                            <span className="mut" style={{ fontWeight: 500 }}>
-                              (Guest)
-                            </span>
-                          )}
-                        </b>
-                        <div className="mut">
-                          {pu.locationOn ? 'Location ON' : 'Location OFF'}
+                  <div className="list-group">
+                    {adminPublicUsers.map((pu) => (
+                      <div className="row" key={pu.id}>
+                        <div className="grow">
+                          <b>
+                            {pu.name}{' '}
+                            {pu.isGuest && (
+                              <span className="mut" style={{ fontWeight: 500 }}>
+                                (Guest)
+                              </span>
+                            )}
+                          </b>
+                          <div className="mut">
+                            {pu.locationOn ? 'Location ON' : 'Location OFF'}
+                          </div>
                         </div>
+                        <b className="tabular">🪙 {pu.coinBalance} Coins</b>
                       </div>
-                      <b>🪙 {pu.coinBalance} Coins</b>
-                    </div>
-                  ))
+                    ))}
+                  </div>
                 ) : (
-                  <p className="mut" style={{ marginTop: '8px' }}>
-                    No public user wallets yet.
-                  </p>
+                  <div className="card">
+                    <div className="mut">No public user wallets yet.</div>
+                  </div>
                 )}
               </>
             )}
 
             {adminSubTab === 'banking' && (
               <>
-                <div className="card" style={{ marginTop: '10px' }}>
+                <div className="stat-card" style={{ marginTop: '10px' }}>
                   <div className="mut">Admin private wallet (Private show revenues · 20 Coins/min)</div>
-                  <div className="big" style={{ color: 'var(--ok)' }}>
+                  <div className="big" style={{ color: 'var(--ok)', fontSize: '22px' }}>
                     🪙 {(adminBanking.adminWalletCoins ?? 0).toLocaleString()} Coins (KES{' '}
                     {(adminBanking.adminWalletCoins ?? 0).toLocaleString()})
                   </div>
@@ -5553,7 +5741,7 @@ export default function App() {
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px' }}>
                     <div>
                       <div className="mut">Active fiscal year · {adminBanking.activeYear}</div>
-                      <div className="big" style={{ color: 'var(--ok)' }}>
+                      <div className="big" style={{ color: 'var(--ok)', fontSize: '22px' }}>
                         KES {adminBanking.yearTotal.toLocaleString()}
                       </div>
                     </div>
@@ -5568,50 +5756,52 @@ export default function App() {
                 </div>
 
                 <div className="grid">
-                  <div className="card">
+                  <div className="stat-card">
                     <div className="mut">Per Day (Today)</div>
                     <div className="big">KES {adminBanking.todayTotal.toLocaleString()}</div>
                   </div>
-                  <div className="card">
+                  <div className="stat-card">
                     <div className="mut">Per Month</div>
                     <div className="big">KES {adminBanking.monthTotal.toLocaleString()}</div>
                   </div>
                 </div>
 
                 <div className="grid">
-                  <div className="card">
+                  <div className="stat-card">
                     <div className="mut">Per Year ({adminBanking.activeYear})</div>
                     <div className="big">KES {adminBanking.yearTotal.toLocaleString()}</div>
                   </div>
-                  <div className="card">
+                  <div className="stat-card">
                     <div className="mut">All-Time Revenue</div>
                     <div className="big">KES {adminBanking.allTimeTotal.toLocaleString()}</div>
                   </div>
                 </div>
 
                 <div className="card" style={{ marginTop: '10px' }}>
-                  <div className="mut">Revenue breakdown ({adminBanking.activeYear})</div>
-                  <div className="row" style={{ padding: '6px 0' }}>
+                  <div className="dash-kicker" style={{ marginBottom: '4px' }}>Revenue breakdown ({adminBanking.activeYear})</div>
+                  <div className="row" style={{ padding: '8px 0' }}>
                     <span className="grow">Provider wallet deposits</span>
-                    <b>KES {adminBanking.providerDepositsTotal.toLocaleString()}</b>
+                    <b className="tabular">KES {adminBanking.providerDepositsTotal.toLocaleString()}</b>
                   </div>
-                  <div className="row" style={{ padding: '6px 0' }}>
+                  <div className="row" style={{ padding: '8px 0' }}>
                     <span className="grow">Public coin deposits</span>
-                    <b>KES {adminBanking.publicCoinDepositsTotal.toLocaleString()}</b>
+                    <b className="tabular">KES {adminBanking.publicCoinDepositsTotal.toLocaleString()}</b>
                   </div>
-                  <div className="row" style={{ padding: '6px 0' }}>
+                  <div className="row" style={{ padding: '8px 0' }}>
                     <span className="grow">Private show revenues (20 Coins/min)</span>
-                    <b>KES {(adminBanking.liveShowRevenueTotal ?? 0).toLocaleString()}</b>
+                    <b className="tabular">KES {(adminBanking.liveShowRevenueTotal ?? 0).toLocaleString()}</b>
                   </div>
-                  <div className="row" style={{ padding: '6px 0' }}>
+                  <div className="row" style={{ padding: '8px 0' }}>
                     <span className="grow mut">Subscriptions earned (wallet debits)</span>
-                    <b className="mut">KES {adminBanking.subscriptionsTotal.toLocaleString()}</b>
+                    <b className="mut tabular">KES {adminBanking.subscriptionsTotal.toLocaleString()}</b>
                   </div>
                 </div>
 
-                <h2 style={{ marginTop: '14px' }}>Monthly revenue ({adminBanking.activeYear})</h2>
+                <div className="section-head">
+                  <h2>Monthly revenue ({adminBanking.activeYear})</h2>
+                </div>
                 {adminBanking.monthlyBreakdown.some((m) => m.total > 0) ? (
-                  <div className="card" style={{ marginTop: '8px' }}>
+                  <div className="card">
                     <div className="wk" style={{ height: '72px' }}>
                       {(() => {
                         const maxVal = Math.max(
@@ -5635,57 +5825,65 @@ export default function App() {
                     </div>
                   </div>
                 ) : (
-                  <p className="mut" style={{ marginTop: '6px' }}>
-                    No cash deposits recorded in {adminBanking.activeYear} yet.
-                  </p>
+                  <div className="card">
+                    <div className="mut">No cash deposits recorded in {adminBanking.activeYear} yet.</div>
+                  </div>
                 )}
 
-                <h2 style={{ marginTop: '14px' }}>Recent ledger ({adminBanking.activeYear})</h2>
+                <div className="section-head">
+                  <h2>Recent ledger ({adminBanking.activeYear})</h2>
+                  <span className="section-count">{adminBanking.recentEntries.length}</span>
+                </div>
                 {adminBanking.recentEntries.length ? (
-                  adminBanking.recentEntries.map((entry) => (
-                    <div className="row" key={entry.id}>
-                      <div className="grow">
-                        <b>{entry.label}</b>
-                        <div className="mut">
-                          {entry.code} · {new Date(entry.createdAt).toLocaleDateString()}
+                  <div className="list-group">
+                    {adminBanking.recentEntries.map((entry) => (
+                      <div className="row" key={entry.id}>
+                        <div className="grow">
+                          <b>{entry.label}</b>
+                          <div className="mut tabular">
+                            <span className="mono">{entry.code}</span> · {new Date(entry.createdAt).toLocaleDateString()}
+                          </div>
                         </div>
+                        <b className="tabular" style={{ color: entry.source === 'subscription' ? 'var(--mut)' : 'var(--ok)' }}>
+                          {entry.source === 'subscription' ? 'SUB ' : '+'}KES {entry.amount.toLocaleString()}
+                        </b>
                       </div>
-                      <b style={{ color: entry.source === 'subscription' ? 'var(--mut)' : 'var(--ok)' }}>
-                        {entry.source === 'subscription' ? 'SUB ' : '+'}KES {entry.amount.toLocaleString()}
-                      </b>
-                    </div>
-                  ))
+                    ))}
+                  </div>
                 ) : (
-                  <p className="mut" style={{ marginTop: '6px' }}>
-                    No entries recorded yet for {adminBanking.activeYear}.
-                  </p>
+                  <div className="card">
+                    <div className="mut">No entries recorded yet for {adminBanking.activeYear}.</div>
+                  </div>
                 )}
 
-                <h2 style={{ marginTop: '14px' }}>Archived years (Archive)</h2>
+                <div className="section-head">
+                  <h2>Archived years (Archive)</h2>
+                  <span className="section-count">{adminBanking.archivedYears.length}</span>
+                </div>
                 {adminBanking.archivedYears.length ? (
                   adminBanking.archivedYears.map((arch) => (
                     <div className="card" style={{ marginTop: '8px' }} key={`${arch.year}-${arch.closedAt}`}>
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                         <b>{arch.archiveLabel}</b>
-                        <b style={{ color: 'var(--ok)' }}>
+                        <b className="tabular" style={{ color: 'var(--ok)' }}>
                           KES {arch.totalRevenue.toLocaleString()}
                         </b>
                       </div>
-                      <div className="mut" style={{ marginTop: '4px' }}>
+                      <div className="mut tabular" style={{ marginTop: '5px' }}>
                         Providers: KES {arch.providerDepositsTotal.toLocaleString()} · Public: KES{' '}
                         {arch.publicCoinDepositsTotal.toLocaleString()} · Shows: KES{' '}
                         {(arch.liveShowRevenueTotal ?? 0).toLocaleString()} · Subs: KES{' '}
                         {arch.subscriptionsTotal.toLocaleString()}
                       </div>
-                      <div className="mut" style={{ marginTop: '2px' }}>
+                      <div className="mut tabular" style={{ marginTop: '3px' }}>
                         {arch.entryCount} entries · Closed {new Date(arch.closedAt).toLocaleDateString()}
                       </div>
                     </div>
                   ))
                 ) : (
-                  <p className="mut" style={{ marginTop: '6px' }}>
-                    No archived years yet. Closing a year moves it here and opens the next year.
-                  </p>
+                  <div className="card">
+                    <div className="mut">No archived years yet. Closing a year moves it here and opens the next year.</div>
+                  </div>
                 )}
               </>
             )}
@@ -5708,23 +5906,37 @@ export default function App() {
       {depositModalOpen && (
         <div className="pop-modal-backdrop" role="dialog" aria-modal="true" aria-label="Manual M-Pesa deposit">
           <div className="pop-modal">
-            <h2>
-              {activeRole === 'public' ? 'Deposit Coins (1 Coin = KES 1)' : 'Manual M-Pesa deposit'}
-            </h2>
-            <div className="mut" style={{ marginTop: '4px' }}>
+            <div className="modal-head">
+              <div>
+                <div className="dash-kicker">Wallet Funding</div>
+                <h2 style={{ margin: 0 }}>
+                  {activeRole === 'public' ? 'Deposit Coins (1 Coin = KES 1)' : 'Manual M-Pesa deposit'}
+                </h2>
+              </div>
+              <button
+                type="button"
+                className="chip"
+                style={{ minHeight: '32px', padding: '4px 10px' }}
+                onClick={() => setDepositModalOpen(false)}
+                aria-label="Close deposit modal"
+              >
+                ×
+              </button>
+            </div>
+            <div className="mut">
               Pay manually via M-Pesa, then enter your transaction code and amount paid for admin
               verification.
             </div>
             <input
               id="mp"
-              className="pop-input"
+              className="pop-input mono"
               placeholder="M-Pesa code (e.g. RC41X8K2LM)"
               value={mpesaCode}
               onChange={(e) => setMpesaCode(e.target.value)}
             />
             <input
               id="mp-amt"
-              className="pop-input"
+              className="pop-input tabular"
               type="number"
               inputMode="numeric"
               placeholder="Amount paid (KES)"
@@ -5734,7 +5946,7 @@ export default function App() {
                 if (e.key === 'Enter') handleFinishDeposit();
               }}
             />
-            <div className="grid">
+            <div className="grid" style={{ marginTop: '12px' }}>
               <button
                 className="btn ghost sm"
                 onClick={() => setDepositModalOpen(false)}
@@ -5753,19 +5965,33 @@ export default function App() {
       {withdrawModalOpen && (
         <div className="pop-modal-backdrop" role="dialog" aria-modal="true" aria-label="Cash withdrawal">
           <div className="pop-modal">
-            <h2>Withdraw coins to cash</h2>
-            <div className="mut" style={{ marginTop: '4px' }}>
-              Available: KES {providerDash.balance} ({providerDash.balance} Coins · 1 Coin = KES 1)
+            <div className="modal-head">
+              <div>
+                <div className="dash-kicker">Payout Request</div>
+                <h2 style={{ margin: 0 }}>Withdraw coins to cash</h2>
+              </div>
+              <button
+                type="button"
+                className="chip"
+                style={{ minHeight: '32px', padding: '4px 10px' }}
+                onClick={() => setWithdrawModalOpen(false)}
+                aria-label="Close withdrawal modal"
+              >
+                ×
+              </button>
+            </div>
+            <div className="mut tabular">
+              Available: KES {providerDash.balance.toLocaleString()} ({providerDash.balance.toLocaleString()} Coins · 1 Coin = KES 1)
             </div>
             <input
-              className="pop-input"
+              className="pop-input tabular"
               type="tel"
               placeholder="M-Pesa phone number"
               value={withdrawPhone}
               onChange={(e) => setWithdrawPhone(e.target.value)}
             />
             <input
-              className="pop-input"
+              className="pop-input tabular"
               type="number"
               inputMode="numeric"
               placeholder="Amount to withdraw (KES)"
@@ -5775,7 +6001,7 @@ export default function App() {
                 if (e.key === 'Enter') handleWithdrawCash();
               }}
             />
-            <div className="grid">
+            <div className="grid" style={{ marginTop: '12px' }}>
               <button
                 className="btn ghost sm"
                 onClick={() => setWithdrawModalOpen(false)}
@@ -5872,11 +6098,11 @@ export default function App() {
           }}
         >
           <div className="pop-modal">
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+            <div className="modal-head">
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                 <span
                   className="badge-tag"
-                  style={{ background: '#FE2C55', color: '#FFFFFF', border: '1px solid #FFFFFF' }}
+                  style={{ background: '#FE2C55', color: '#FFFFFF', border: '1px solid rgba(255,255,255,0.35)' }}
                 >
                   ● Service Provider
                 </span>
@@ -5903,13 +6129,13 @@ export default function App() {
               </button>
             </div>
 
-            <div className="row" style={{ border: 0, padding: '10px 0 4px' }}>
+            <div className="row" style={{ border: 0, padding: '2px 0 6px' }}>
               <div className="av" style={{ background: '#FE2C55', color: '#FFFFFF' }}>
                 {pinModalProvider.i}
               </div>
               <div className="grow">
                 <b style={{ fontSize: '17px' }}>{pinModalProvider.n}</b>
-                <div className="mut">
+                <div className="mut tabular">
                   {pinModalProvider.t} · {pinModalProvider.d} m away
                 </div>
                 {(pinModalProvider.age || pinModalProvider.tribeOrRace || pinModalProvider.gender) && (
@@ -5952,20 +6178,20 @@ export default function App() {
             )}
 
             <div className="card" style={{ marginTop: '10px' }}>
-              <b>Services offered</b>
-              <div style={{ marginTop: '6px', display: 'flex', flexDirection: 'column', gap: '4px' }}>
+              <div className="dash-kicker">Services offered</div>
+              <div style={{ marginTop: '6px', display: 'flex', flexDirection: 'column', gap: '5px' }}>
                 {pinModalProvider.sv.slice(0, 4).map((svc) => (
                   <div
                     key={svc[0]}
                     style={{ display: 'flex', justifyContent: 'space-between', fontSize: '13px' }}
                   >
                     <span>{svc[0]}</span>
-                    <b>KES {svc[1]}</b>
+                    <b className="tabular">KES {svc[1]}</b>
                   </div>
                 ))}
               </div>
               {(pinModalProvider.outcallPrice !== null || pinModalProvider.incallPrice !== null) && (
-                <div className="mut" style={{ marginTop: '6px' }}>
+                <div className="mut tabular" style={{ marginTop: '8px', paddingTop: '6px', borderTop: '1px solid rgba(255,255,255,0.06)' }}>
                   {pinModalProvider.serviceMode}
                   {pinModalProvider.outcallPrice !== null
                     ? ` · Outcall KES ${pinModalProvider.outcallPrice}`
@@ -5978,8 +6204,8 @@ export default function App() {
             </div>
 
             <div className="card" style={{ marginTop: '8px' }}>
-              <b>Contact</b>
-              <div className="mut" style={{ marginTop: '4px' }}>
+              <div className="dash-kicker">Contact</div>
+              <div className="mut tabular" style={{ marginTop: '3px', color: pinModalProvider.subscribed ? 'var(--ink)' : 'var(--warn)' }}>
                 {pinModalProvider.subscribed
                   ? pinModalProvider.ph
                     ? `${pinModalProvider.ph} · ${pinModalProvider.contactPref}`
@@ -6033,11 +6259,11 @@ export default function App() {
           }}
         >
           <div className="pop-modal">
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+            <div className="modal-head">
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                 <span
                   className="badge-tag"
-                  style={{ background: '#FACC15', color: '#010101', border: '1px solid #FFFFFF' }}
+                  style={{ background: '#FACC15', color: '#010101', border: '1px solid rgba(255,255,255,0.45)' }}
                 >
                   ● Public User
                 </span>
@@ -6059,9 +6285,9 @@ export default function App() {
               </button>
             </div>
 
-            <div style={{ padding: '10px 0 4px' }}>
+            <div style={{ padding: '2px 0 6px' }}>
               <b style={{ fontSize: '18px' }}>{pinModalCustomer.name}</b>
-              <div className="mut">
+              <div className="mut tabular">
                 {pinModalCustomer.distanceM === 0
                   ? 'Your location on the map'
                   : `${pinModalCustomer.distanceM} m away`}
@@ -6069,29 +6295,30 @@ export default function App() {
             </div>
 
             <div className="card" style={{ marginTop: '8px' }}>
-              <b>Service wanted</b>
-              <div className="mut" style={{ marginTop: '4px', color: 'var(--ink)' }}>
+              <div className="dash-kicker">Service wanted</div>
+              <div style={{ marginTop: '3px', fontSize: '13.5px', color: 'var(--ink)' }}>
                 {pinModalCustomer.wantedService?.trim()
                   ? pinModalCustomer.wantedService
                   : 'Not specified yet'}
               </div>
             </div>
 
-            <div className="card" style={{ marginTop: '8px' }}>
-              <b>Proposed price</b>
-              <div className="mut" style={{ marginTop: '4px', color: 'var(--ink)' }}>
-                {pinModalCustomer.proposedPrice
-                  ? `KES ${pinModalCustomer.proposedPrice.toLocaleString()}`
-                  : 'Not specified yet'}
+            <div className="grid" style={{ marginTop: '8px' }}>
+              <div className="card">
+                <div className="dash-kicker">Proposed price</div>
+                <div className="tabular" style={{ marginTop: '3px', fontSize: '13.5px', fontWeight: 700, color: 'var(--ink)' }}>
+                  {pinModalCustomer.proposedPrice
+                    ? `KES ${pinModalCustomer.proposedPrice.toLocaleString()}`
+                    : 'Not specified'}
+                </div>
               </div>
-            </div>
-
-            <div className="card" style={{ marginTop: '8px' }}>
-              <b>Phone number</b>
-              <div className="mut" style={{ marginTop: '4px' }}>
-                {pinModalCustomer.revealPhone && pinModalCustomer.phone
-                  ? `📞 ${pinModalCustomer.phone}`
-                  : 'Hidden by user (optional)'}
+              <div className="card">
+                <div className="dash-kicker">Phone number</div>
+                <div className="mut tabular" style={{ marginTop: '3px', color: pinModalCustomer.revealPhone && pinModalCustomer.phone ? 'var(--ink)' : undefined }}>
+                  {pinModalCustomer.revealPhone && pinModalCustomer.phone
+                    ? `📞 ${pinModalCustomer.phone}`
+                    : 'Hidden by user'}
+                </div>
               </div>
             </div>
 
@@ -6151,16 +6378,16 @@ export default function App() {
           }}
         >
           <div className="pop-modal" style={{ display: 'flex', flexDirection: 'column', maxHeight: '82%' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+            <div className="modal-head" style={{ marginBottom: '6px' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
                 <span
                   className="badge-tag"
                   style={
                     chatModalCustomer
-                      ? { background: '#FACC15', color: '#010101', border: '1px solid #FFFFFF' }
+                      ? { background: '#FACC15', color: '#010101', border: '1px solid rgba(255,255,255,0.45)' }
                       : chatModalProvider?.kind === 'agency'
-                        ? { background: '#2563EB', color: '#FFFFFF', border: '1px solid #FFFFFF' }
-                        : { background: '#FE2C55', color: '#FFFFFF', border: '1px solid #FFFFFF' }
+                        ? { background: '#2563EB', color: '#FFFFFF', border: '1px solid rgba(255,255,255,0.35)' }
+                        : { background: '#FE2C55', color: '#FFFFFF', border: '1px solid rgba(255,255,255,0.35)' }
                   }
                 >
                   {chatModalCustomer
@@ -6187,7 +6414,7 @@ export default function App() {
               </button>
             </div>
 
-            <div className="mut" style={{ marginTop: '4px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+            <div className="mut tabular" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
               <span>
                 {chatModalCustomer
                   ? `${chatModalCustomer.distanceM} m away${
@@ -6236,7 +6463,7 @@ export default function App() {
                 padding: '10px',
                 borderRadius: '14px',
                 background: 'rgba(255,255,255,0.03)',
-                border: '1px solid var(--line)',
+                border: '1px solid rgba(255,255,255,0.08)',
                 minHeight: '150px',
                 maxHeight: '250px',
                 overflowY: 'auto',
@@ -6258,7 +6485,7 @@ export default function App() {
               )}
             </div>
 
-            <div style={{ display: 'flex', gap: '8px', marginTop: '8px', alignItems: 'center' }}>
+            <div style={{ display: 'flex', gap: '8px', marginTop: '10px', alignItems: 'center' }}>
               <input
                 ref={modalChatInputRef}
                 className="pop-input"
@@ -6278,7 +6505,7 @@ export default function App() {
               <button
                 type="button"
                 className="btn"
-                style={{ width: '52px', marginTop: 0, fontSize: '20px' }}
+                style={{ width: '48px', marginTop: 0, fontSize: '20px' }}
                 aria-label="Send chat message"
                 onClick={handleSendModalChat}
               >
