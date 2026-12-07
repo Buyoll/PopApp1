@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { StarButton, StarSummaryBadge } from './stars';
 
 // ---------------------------------------------------------------------------
@@ -29,6 +29,8 @@ export interface AgencyDetails {
 
 export interface AgencyPublic extends AgencyDetails {
   id: number;
+  userId?: string | null;
+  avatarUrl?: string | null;
   name: string;
   starCount?: number;
 }
@@ -55,6 +57,7 @@ export interface AgencyAuditItem {
 
 export interface InboxThread {
   userId: string;
+  avatarUrl?: string | null;
   userName: string;
   userInitials: string;
   userRole?: string;
@@ -175,6 +178,7 @@ export function AgencyForm({
     (initial?.branches || []).map((b) => ({ label: b.label, lat: String(b.lat), lng: String(b.lng) }))
   );
   const [busy, setBusy] = useState(false);
+  const thumbInputRef = useRef<HTMLInputElement | null>(null);
 
   const useMyLocation = (apply: (la: string, ln: string) => void) => {
     if (!navigator.geolocation) {
@@ -326,11 +330,28 @@ export function AgencyForm({
             <input className="pop-input" style={{ marginTop: 0 }} placeholder="WhatsApp number" inputMode="tel" value={whatsapp} onChange={(e) => setWhatsapp(e.target.value)} />
           </div>
 
-          <div className="mut" style={{ marginTop: '10px' }}>Advert thumbnail (auto-resized to a small image)</div>
+          <div className="mut" style={{ marginTop: '10px', fontWeight: 600 }}>Advert thumbnail</div>
           {thumbnail && (
-            <img src={thumbnail} alt="Advert thumbnail preview" style={{ width: '96px', height: '96px', objectFit: 'cover', borderRadius: '12px', margin: '8px 0 4px', display: 'block', border: '1px solid rgba(255,255,255,0.12)' }} />
+            <img src={thumbnail} alt="Advert thumbnail preview" style={{ width: '96px', height: '96px', objectFit: 'cover', borderRadius: '12px', margin: '8px 0 6px', display: 'block', border: '1px solid rgba(255,255,255,0.12)' }} />
           )}
-          <input type="file" accept="image/*" onChange={pickImage} style={{ margin: '6px 0 2px', fontSize: '12.5px', color: 'var(--mut)' }} />
+          <input
+            ref={thumbInputRef}
+            type="file"
+            accept="image/jpeg,image/png,image/webp"
+            style={{ display: 'none' }}
+            onChange={pickImage}
+          />
+          <button
+            type="button"
+            className="btn ghost sm"
+            style={{ marginTop: '6px' }}
+            onClick={() => thumbInputRef.current?.click()}
+          >
+            {thumbnail ? 'Replace Thumbnail' : '+ Add Thumbnail'}
+          </button>
+          <div className="mut" style={{ marginTop: '6px' }}>
+            Upload one image or photo to represent your agency advertisement. This image will be displayed as the thumbnail for your agency advert.
+          </div>
         </div>
 
         <button type="button" className="btn" style={{ marginTop: '12px' }} disabled={busy} onClick={submit}>
@@ -881,7 +902,24 @@ export function AgencyOwnerPanel({
             <div className="list-group">
               {inbox.map((t) => (
                 <div key={t.userId} className="row">
-                  <div className="av">{t.userInitials}</div>
+                  {t.avatarUrl ? (
+                    <div className="av" style={{ overflow: 'hidden', padding: 0 }}>
+                      <img
+                        src={t.avatarUrl}
+                        alt=""
+                        loading="lazy"
+                        style={{ width: '100%', height: '100%', objectFit: 'cover', borderRadius: '50%', display: 'block' }}
+                        onError={(e) => {
+                          const img = e.currentTarget;
+                          const parent = img.parentElement;
+                          img.remove();
+                          if (parent) parent.textContent = t.userInitials;
+                        }}
+                      />
+                    </div>
+                  ) : (
+                    <div className="av">{t.userInitials}</div>
+                  )}
                   <div className="grow">
                     <b>{t.userName}</b>{' '}
                     <span className="mut">· {t.userRole === 'provider' ? 'Service Provider' : 'Public User'}</span>

@@ -13,6 +13,8 @@ export interface GlobalPin {
   key: string;
   kind: 'public' | 'provider';
   id: string | number;
+  userId?: string | null;
+  avatarUrl?: string | null;
   name: string;
   trade?: string;
   lat: number;
@@ -32,6 +34,8 @@ export interface MapAgency {
 
 export interface MapProvider {
   id: number;
+  userId?: string | null;
+  avatarUrl?: string | null;
   n: string;
   i: string;
   t: string;
@@ -49,6 +53,8 @@ export interface MapProvider {
 
 export interface MapCustomer {
   id: string;
+  userId?: string | null;
+  avatarUrl?: string | null;
   name: string;
   initials: string;
   distanceM: number;
@@ -81,6 +87,7 @@ export interface NearbySocketUser {
   id: string;
   userId?: string | null;
   providerId?: number | null;
+  avatarUrl?: string | null;
   name?: string;
   initials?: string;
   lat: number;
@@ -107,6 +114,7 @@ interface LyftMapProps {
   providerSubscribed: boolean;
   providers: MapProvider[];
   globalPins?: GlobalPin[];
+  avatarVersions?: Record<string, number | null>;
   onPickGlobalPin?: (pin: GlobalPin) => void;
   onViewportChange?: (box: { w: number; s: number; e: number; n: number }) => void;
   agencies?: MapAgency[];
@@ -326,6 +334,59 @@ function StarBadgeReact({ count }: { count: number }) {
   );
 }
 
+function resolvePinAvatar(
+  userId: string | null | undefined,
+  rawUrl: string | null | undefined,
+  avatarVersions?: Record<string, number | null>
+): string | null {
+  if (userId && avatarVersions && userId in avatarVersions) {
+    const v = avatarVersions[userId];
+    return typeof v === 'number' ? `/api/avatars/${userId}?v=${v}` : null;
+  }
+  return rawUrl || null;
+}
+
+function appendPinAvatarDom(parent: HTMLElement, src: string | null) {
+  if (!src) return;
+  const img = document.createElement('img');
+  img.src = src;
+  img.alt = '';
+  img.loading = 'lazy';
+  img.style.cssText =
+    'position:absolute;inset:0;width:100%;height:100%;object-fit:cover;border-radius:50%;display:block;';
+  img.onerror = () => {
+    img.remove();
+  };
+  parent.appendChild(img);
+}
+
+function PinAvatarReact({ src }: { src: string | null }) {
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [src]);
+
+  if (!src || failed) return null;
+  return (
+    <img
+      src={src}
+      alt=""
+      loading="lazy"
+      onError={() => setFailed(true)}
+      style={{
+        position: 'absolute',
+        inset: 0,
+        width: '100%',
+        height: '100%',
+        objectFit: 'cover',
+        borderRadius: '50%',
+        display: 'block',
+      }}
+    />
+  );
+}
+
 export function LyftMap({
   isSignedIn,
   activeRole,
@@ -339,6 +400,7 @@ export function LyftMap({
   providerSubscribed,
   providers,
   globalPins,
+  avatarVersions,
   onPickGlobalPin,
   onViewportChange,
   agencies,
@@ -984,15 +1046,16 @@ export function LyftMap({
           ev.stopPropagation();
           triggerPinClick(item);
         };
+        const txt = document.createElement('span');
+        txt.textContent = p.i;
+        el.appendChild(txt);
+        appendPinAvatarDom(el, resolvePinAvatar(p.userId, p.avatarUrl, avatarVersions));
         if (item.selected) {
           const etaTag = document.createElement('span');
           etaTag.className = 'ml-eta';
           etaTag.textContent = `${item.etaMin} min`;
           el.appendChild(etaTag);
         }
-        const txt = document.createElement('span');
-        txt.textContent = p.i;
-        el.appendChild(txt);
         const dot = document.createElement('span');
         dot.className = `ml-dot${p.live && p.subscribed !== false ? ' live' : ''}`;
         el.appendChild(dot);
@@ -1012,6 +1075,7 @@ export function LyftMap({
         const txt = document.createElement('span');
         txt.textContent = c.initials;
         el.appendChild(txt);
+        appendPinAvatarDom(el, resolvePinAvatar(c.userId || c.id, c.avatarUrl, avatarVersions));
         appendStarBadgeDom(el, item.starCount);
         return el;
       }
@@ -1033,6 +1097,7 @@ export function LyftMap({
           ev.stopPropagation();
           triggerPinClick(item);
         };
+        appendPinAvatarDom(el, resolvePinAvatar(u.userId, u.avatarUrl, avatarVersions));
         appendStarBadgeDom(el, item.starCount);
         return el;
       }
@@ -1069,6 +1134,8 @@ export function LyftMap({
           ev.stopPropagation();
           triggerPinClick(item);
         };
+        const uid = pin.userId ?? (pin.kind === 'public' ? String(pin.id) : null);
+        appendPinAvatarDom(el, resolvePinAvatar(uid, pin.avatarUrl, avatarVersions));
         appendStarBadgeDom(el, item.starCount);
         return el;
       }
@@ -1166,7 +1233,7 @@ export function LyftMap({
       const src = map.getSource('spider-lines') as maplibregl.GeoJSONSource | undefined;
       src?.setData({ type: 'FeatureCollection', features: [] });
     }
-  }, [fallbackMode, computedRender, clusterIndex, spiderfy, triggerPinClick]);
+  }, [fallbackMode, computedRender, clusterIndex, spiderfy, triggerPinClick, avatarVersions]);
 
   // Moving arrival marker
   useEffect(() => {
@@ -1251,6 +1318,7 @@ export function LyftMap({
     const key = `${item.pinKey}${extraKey}`;
     if (item.kind === 'provider') {
       const p = item.provider;
+      const avSrc = resolvePinAvatar(p.userId, p.avatarUrl, avatarVersions);
       return (
         <button
           key={key}
@@ -1267,8 +1335,9 @@ export function LyftMap({
             transform: 'translate(-50%, -50%)',
           }}
         >
-          {item.selected && <span className="ml-eta">{item.etaMin} min</span>}
           <span>{p.i}</span>
+          <PinAvatarReact src={avSrc} />
+          {item.selected && <span className="ml-eta">{item.etaMin} min</span>}
           <span className={`ml-dot${p.live && p.subscribed !== false ? ' live' : ''}`} />
           <StarBadgeReact count={item.starCount} />
         </button>
@@ -1276,6 +1345,7 @@ export function LyftMap({
     }
     if (item.kind === 'customer') {
       const c = item.customer;
+      const avSrc = resolvePinAvatar(c.userId || c.id, c.avatarUrl, avatarVersions);
       return (
         <button
           key={key}
@@ -1293,6 +1363,7 @@ export function LyftMap({
           }}
         >
           <span>{c.initials}</span>
+          <PinAvatarReact src={avSrc} />
           <StarBadgeReact count={item.starCount} />
         </button>
       );
@@ -1300,6 +1371,7 @@ export function LyftMap({
     if (item.kind === 'nearby') {
       const u = item.user;
       const isPub = u.role === 'public' || u.role === 'rider';
+      const avSrc = resolvePinAvatar(u.userId, u.avatarUrl, avatarVersions);
       return (
         <button
           key={key}
@@ -1324,6 +1396,7 @@ export function LyftMap({
             zIndex: 3,
           }}
         >
+          <PinAvatarReact src={avSrc} />
           <StarBadgeReact count={item.starCount} />
         </button>
       );
@@ -1362,6 +1435,8 @@ export function LyftMap({
     if (item.kind === 'global') {
       const pin = item.globalPin;
       const color = pin.kind === 'provider' ? '#FE2C55' : '#FFC107';
+      const uid = pin.userId ?? (pin.kind === 'public' ? String(pin.id) : null);
+      const avSrc = resolvePinAvatar(uid, pin.avatarUrl, avatarVersions);
       return (
         <button
           key={key}
@@ -1388,6 +1463,7 @@ export function LyftMap({
             zIndex: 2,
           }}
         >
+          <PinAvatarReact src={avSrc} />
           <StarBadgeReact count={item.starCount} />
         </button>
       );

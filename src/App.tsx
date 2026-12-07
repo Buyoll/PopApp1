@@ -47,10 +47,12 @@ interface Provider {
   agency?: AgencyDetails;
   id: number;
   userId: string | null;
+  avatarUrl?: string | null;
   n: string;
   i: string;
   t: string;
   age?: number | null;
+  weightKg?: number | null;
   tribeOrRace?: string;
   d: number;
   a: number;
@@ -101,6 +103,7 @@ interface AlertItem {
   id: number;
   provider_id: number;
   provider_user_id?: string | null;
+  provider_avatar_url?: string | null;
   alert_type?: 'newcomer' | 'marketing' | 'activity';
   is_global?: boolean;
   message: string;
@@ -118,12 +121,16 @@ interface OfferItem {
   message: string;
   created_at: number;
   provider_id: number;
+  provider_user_id?: string | null;
+  provider_avatar_url?: string | null;
   provider_name: string;
   provider_initials: string;
 }
 
 interface RecentChatItem {
   providerId: number;
+  providerUserId?: string | null;
+  avatarUrl?: string | null;
   providerName: string;
   providerInitials: string;
   lastSender: string;
@@ -186,6 +193,8 @@ interface ActivityItem {
   d: number;
   p: string;
   i: string;
+  providerUserId?: string | null;
+  avatarUrl?: string | null;
   s: string;
   f: number;
   r: number;
@@ -291,6 +300,7 @@ interface UserSession {
   role: Role;
   isGuest: boolean;
   adminUnlocked: boolean;
+  avatarUrl?: string | null;
   coinBalance?: number;
   locationOn: boolean;
   invisible?: boolean;
@@ -395,6 +405,92 @@ function compressImageToDataUrl(file: File): Promise<string> {
     };
     reader.readAsDataURL(file);
   });
+}
+
+function resizeAvatarToDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+      reject(new Error('Please select a JPEG, PNG, or WebP image'));
+      return;
+    }
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Could not read image file'));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('Invalid or corrupted image file'));
+      img.onload = () => {
+        const maxSide = 256;
+        const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
+        const w = Math.max(1, Math.round(img.width * scale));
+        const h = Math.max(1, Math.round(img.height * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          reject(new Error('Canvas unavailable'));
+          return;
+        }
+        ctx.drawImage(img, 0, 0, w, h);
+        resolve(canvas.toDataURL('image/jpeg', 0.8));
+      };
+      img.src = String(reader.result);
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+function resolveAvatarUrl(
+  baseUrl: string | null | undefined,
+  userId: string | null | undefined,
+  avatarVersions: Record<string, number | null>
+): string | null {
+  if (userId && userId in avatarVersions) {
+    const ver = avatarVersions[userId];
+    return ver ? `/api/avatars/${userId}?v=${ver}` : null;
+  }
+  return baseUrl || null;
+}
+
+function UserAvatar({
+  url,
+  initials,
+  className = 'av',
+  style,
+}: {
+  url?: string | null;
+  initials: string;
+  className?: string;
+  style?: React.CSSProperties;
+}) {
+  const [broken, setBroken] = useState(false);
+  useEffect(() => {
+    setBroken(false);
+  }, [url]);
+  if (url && !broken) {
+    return (
+      <div className={className} style={{ ...style, overflow: 'hidden', padding: 0 }}>
+        <img
+          src={url}
+          alt=""
+          loading="lazy"
+          onError={() => setBroken(true)}
+          style={{
+            width: '100%',
+            height: '100%',
+            objectFit: 'cover',
+            borderRadius: '50%',
+            display: 'block',
+          }}
+        />
+      </div>
+    );
+  }
+  return (
+    <div className={className} style={style}>
+      {initials}
+    </div>
+  );
 }
 
 export default function App() {
@@ -531,16 +627,20 @@ export default function App() {
   const [ageVerified, setAgeVerified] = useState(false);
   const [under18Blocked, setUnder18Blocked] = useState(false);
 
-  // Provider setup form state
+  // Provider setup & edit form state
+  const [editingProviderProfile, setEditingProviderProfile] = useState(false);
   const [pn, setPn] = useState('');
   const [providerAge, setProviderAge] = useState('');
+  const [providerWeight, setProviderWeight] = useState('');
   const [providerTribeOrRace, setProviderTribeOrRace] = useState('');
   const [about, setAbout] = useState('');
   const [gender, setGender] = useState('Woman');
   const [sexualOrientation, setSexualOrientation] = useState('Straight');
   const [county, setCounty] = useState('Nairobi');
   const [city, setCity] = useState('Nairobi');
-  const [ps, setPs] = useState('');
+  const [servicesList, setServicesList] = useState<{ name: string; price: string }[]>([
+    { name: '', price: '' },
+  ]);
   const [pm, setPm] = useState<'Outcall' | 'Incall' | 'Both'>('Outcall');
   const [incallPrice, setIncallPrice] = useState('');
   const [outcallPrice, setOutcallPrice] = useState('');
@@ -551,6 +651,11 @@ export default function App() {
   const [liveShowEnabled, setLiveShowEnabled] = useState(false);
   const [liveShowUrl, setLiveShowUrl] = useState('');
   const [setupPhotos, setSetupPhotos] = useState<{ dataUrl: string; caption: string }[]>([]);
+
+  // Optional profile photo & live avatar version sync
+  const [avatarVersions, setAvatarVersions] = useState<Record<string, number | null>>({});
+  const [avatarPreviewDataUrl, setAvatarPreviewDataUrl] = useState<string | null>(null);
+  const [avatarBusy, setAvatarBusy] = useState(false);
 
   // Provider live badge & estate quick-editor state
   const [editVipBadge, setEditVipBadge] = useState(false);
@@ -599,6 +704,7 @@ export default function App() {
   const modalChatInputRef = useRef<HTMLInputElement | null>(null);
   const photoInputRef = useRef<HTMLInputElement | null>(null);
   const setupPhotoInputRef = useRef<HTMLInputElement | null>(null);
+  const avatarFileInputRef = useRef<HTMLInputElement | null>(null);
   const socketRef = useRef<Socket | null>(null);
   const stageRef = useRef<PublicStage>(stage);
   const userRef = useRef<UserSession | null>(user);
@@ -818,6 +924,35 @@ export default function App() {
         }
         if (msg.type === 'map:changed') {
           setMapTick((t) => t + 1);
+          return;
+        }
+        if (msg.type === 'avatar:changed') {
+          const payload = msg.data as { userId?: string; avatarVersion?: number | null };
+          if (payload?.userId) {
+            const uid = payload.userId;
+            const ver = payload.avatarVersion ?? null;
+            const nextUrl = ver ? `/api/avatars/${uid}?v=${ver}` : null;
+            setAvatarVersions((prev) => ({ ...prev, [uid]: ver }));
+            setUser((prev) => (prev && prev.id === uid ? { ...prev, avatarUrl: nextUrl } : prev));
+            setProviders((prev) =>
+              prev.map((p) => (p.userId === uid ? { ...p, avatarUrl: nextUrl } : p))
+            );
+            setMyProviderProfile((prev) =>
+              prev && prev.userId === uid ? { ...prev, avatarUrl: nextUrl } : prev
+            );
+            setNearbyCustomers((prev) =>
+              prev.map((c) => (c.id === uid || c.userId === uid ? { ...c, avatarUrl: nextUrl } : c))
+            );
+            setGlobalPins((prev) =>
+              prev.map((gp) => (gp.userId === uid ? { ...gp, avatarUrl: nextUrl } : gp))
+            );
+            setNearbyUsers((prev) =>
+              prev.map((nu) => (nu.userId === uid ? { ...nu, avatarUrl: nextUrl } : nu))
+            );
+            setAgencies((prev) =>
+              prev.map((ag) => (ag.userId === uid ? { ...ag, avatarUrl: nextUrl } : ag))
+            );
+          }
           return;
         }
         if (msg.type === 'star:updated') {
@@ -1293,6 +1428,8 @@ export default function App() {
       setUser(data.user);
       setPn(data.user.name);
       setTab('home');
+      setEditingProviderProfile(false);
+      setAvatarPreviewDataUrl(null);
       setPublicSettingsOpen(true);
       setPinModalProviderId(null);
       setPinModalFallbackProvider(null);
@@ -1320,6 +1457,10 @@ export default function App() {
     setUser(null);
     setMyProviderProfile(null);
     setSelectedCustomer(null);
+    setEditingProviderProfile(false);
+    setAvatarPreviewDataUrl(null);
+    setProviderWeight('');
+    setServicesList([{ name: '', price: '' }]);
     setPublicSettingsOpen(true);
     setAgeVerified(false);
     setUnder18Blocked(false);
@@ -1331,6 +1472,177 @@ export default function App() {
     setPublicWantedServiceDraft('');
     setPublicProposedPriceDraft('');
     toast('Logged out');
+  };
+
+  const openEditProviderProfile = () => {
+    if (!myProviderProfile) return;
+    setPn(myProviderProfile.n || '');
+    setProviderAge(myProviderProfile.age ? String(myProviderProfile.age) : '');
+    setProviderWeight(
+      typeof myProviderProfile.weightKg === 'number' && myProviderProfile.weightKg > 0
+        ? String(myProviderProfile.weightKg)
+        : ''
+    );
+    setProviderTribeOrRace(myProviderProfile.tribeOrRace || '');
+    setAbout(myProviderProfile.about || myProviderProfile.bio || '');
+    setGender(myProviderProfile.gender || 'Woman');
+    setSexualOrientation(myProviderProfile.sexualOrientation || 'Straight');
+    setCounty(myProviderProfile.county || 'Nairobi');
+    setCity(
+      myProviderProfile.citiesEstates?.length
+        ? myProviderProfile.citiesEstates.join(', ')
+        : myProviderProfile.city || ''
+    );
+    setServicesList(
+      myProviderProfile.sv && myProviderProfile.sv.length > 0
+        ? myProviderProfile.sv.map(([n, p]) => ({ name: n, price: String(p) }))
+        : [{ name: '', price: '' }]
+    );
+    setPm(
+      myProviderProfile.serviceMode === 'Incall'
+        ? 'Incall'
+        : myProviderProfile.serviceMode === 'Both'
+          ? 'Both'
+          : 'Outcall'
+    );
+    setIncallPrice(myProviderProfile.incallPrice ? String(myProviderProfile.incallPrice) : '');
+    setOutcallPrice(myProviderProfile.outcallPrice ? String(myProviderProfile.outcallPrice) : '');
+    setPh(myProviderProfile.ph || '');
+    setPc(
+      myProviderProfile.contactPref === 'Clients WhatsApp me'
+        ? 'Clients WhatsApp me'
+        : 'Clients call me'
+    );
+    setVipBadge(Boolean(myProviderProfile.vipBadge));
+    setBdsmBadge(Boolean(myProviderProfile.bdsmBadge));
+    setLiveShowEnabled(Boolean(myProviderProfile.liveShowEnabled));
+    setLiveShowUrl(myProviderProfile.liveShowUrl || '');
+    setSetupPhotos([]);
+    setEditingProviderProfile(true);
+  };
+
+  const handleSelectAvatarFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const dataUrl = await resizeAvatarToDataUrl(file);
+      setAvatarPreviewDataUrl(dataUrl);
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Could not load profile photo');
+    }
+  };
+
+  const handleSaveAvatarPhoto = async () => {
+    if (!avatarPreviewDataUrl || avatarBusy) return;
+    setAvatarBusy(true);
+    try {
+      const res = await apiFetch<{ avatarVersion: number; avatarUrl: string }>('/api/profile/photo', {
+        method: 'POST',
+        body: JSON.stringify({ imageData: avatarPreviewDataUrl }),
+      });
+      if (user) {
+        setAvatarVersions((prev) => ({ ...prev, [user.id]: res.avatarVersion }));
+        setUser((prev) => (prev ? { ...prev, avatarUrl: res.avatarUrl } : prev));
+      }
+      setAvatarPreviewDataUrl(null);
+      await refreshBootstrap();
+      toast('Profile photo saved');
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Could not save profile photo');
+    } finally {
+      setAvatarBusy(false);
+    }
+  };
+
+  const handleRemoveAvatarPhoto = async () => {
+    if (avatarBusy) return;
+    if (avatarPreviewDataUrl && !resolveAvatarUrl(user?.avatarUrl, user?.id, avatarVersions)) {
+      setAvatarPreviewDataUrl(null);
+      return;
+    }
+    setAvatarBusy(true);
+    try {
+      await apiFetch('/api/profile/photo', { method: 'DELETE' });
+      if (user) {
+        setAvatarVersions((prev) => ({ ...prev, [user.id]: null }));
+        setUser((prev) => (prev ? { ...prev, avatarUrl: null } : prev));
+      }
+      setAvatarPreviewDataUrl(null);
+      await refreshBootstrap();
+      toast('Profile photo removed');
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Could not remove profile photo');
+    } finally {
+      setAvatarBusy(false);
+    }
+  };
+
+  const renderProfilePhotoSection = () => {
+    if (!user) return null;
+    const savedAvatar = resolveAvatarUrl(user.avatarUrl, user.id, avatarVersions);
+    const displayAvatar = avatarPreviewDataUrl || savedAvatar;
+    const myInitials =
+      user.name
+        .split(/\s+/)
+        .filter(Boolean)
+        .slice(0, 2)
+        .map((w) => w[0]?.toUpperCase() || '')
+        .join('') || 'U';
+    return (
+      <div className="form-section" style={{ marginTop: '10px', marginBottom: '10px' }}>
+        <div className="form-section-title">Profile photo (optional)</div>
+        {user.isGuest ? (
+          <div className="mut">Register an account to upload a profile photo.</div>
+        ) : (
+          <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
+            <UserAvatar
+              url={displayAvatar}
+              initials={myInitials}
+              style={{ width: '52px', height: '52px', fontSize: '16px' }}
+            />
+            <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', flex: 1 }}>
+              <input
+                ref={avatarFileInputRef}
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                style={{ display: 'none' }}
+                onChange={handleSelectAvatarFile}
+              />
+              <button
+                type="button"
+                className="chip"
+                disabled={avatarBusy}
+                onClick={() => avatarFileInputRef.current?.click()}
+              >
+                {savedAvatar || avatarPreviewDataUrl ? 'Change photo' : 'Upload photo'}
+              </button>
+              {avatarPreviewDataUrl && (
+                <button
+                  type="button"
+                  className="chip on"
+                  disabled={avatarBusy}
+                  onClick={handleSaveAvatarPhoto}
+                >
+                  {avatarBusy ? 'Saving…' : 'Save'}
+                </button>
+              )}
+              {(savedAvatar || avatarPreviewDataUrl) && (
+                <button
+                  type="button"
+                  className="chip"
+                  disabled={avatarBusy}
+                  style={{ color: 'var(--warn)', borderColor: 'rgba(254, 44, 85, 0.35)' }}
+                  onClick={handleRemoveAvatarPhoto}
+                >
+                  Remove
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+    );
   };
 
   const handleToggleLocation = async (enable: boolean) => {
@@ -1430,6 +1742,8 @@ export default function App() {
       });
       setToken(res.token);
       setUser(res.user);
+      setEditingProviderProfile(false);
+      setAvatarPreviewDataUrl(null);
       resetOrderFlow();
       setTab('home');
       await refreshBootstrap(res.token);
@@ -1904,7 +2218,7 @@ export default function App() {
       const compressed = await Promise.all(
         chosen.map(async (file) => ({
           dataUrl: await compressImageToDataUrl(file),
-          caption: ps.trim() || 'Work sample',
+          caption: servicesList[0]?.name.trim() || 'Work sample',
         }))
       );
       setSetupPhotos((prev) => [...prev, ...compressed].slice(0, 2));
@@ -1938,12 +2252,53 @@ export default function App() {
         return;
       }
     }
+    let parsedWeightKg: number | null = null;
+    if (providerWeight.trim()) {
+      const rawWeight = Number(providerWeight);
+      const roundedWeight = Math.round(rawWeight * 10) / 10;
+      if (!Number.isFinite(rawWeight) || rawWeight <= 0 || rawWeight > 500 || roundedWeight <= 0) {
+        toast('Weight (KG) must be a positive number up to 500');
+        return;
+      }
+      parsedWeightKg = roundedWeight;
+    }
+
+    if (servicesList.length < 1 || servicesList.length > 10) {
+      toast('Add between 1 and 10 services with prices');
+      return;
+    }
+    const seenServiceNames = new Set<string>();
+    const parsedServices: { name: string; price: number }[] = [];
+    for (let i = 0; i < servicesList.length; i++) {
+      const row = servicesList[i];
+      const sName = row.name.trim();
+      const sPriceRaw = row.price.trim();
+      if (!sName || sName.length > 40) {
+        toast(`Enter a valid service name (1-40 characters) for service #${i + 1}`);
+        return;
+      }
+      const lower = sName.toLowerCase();
+      if (seenServiceNames.has(lower)) {
+        toast(`Duplicate service name "${sName}" is not allowed`);
+        return;
+      }
+      seenServiceNames.add(lower);
+      const numPrice = Number(sPriceRaw);
+      const roundedPrice = Math.round(numPrice * 100) / 100;
+      if (!sPriceRaw || !Number.isFinite(numPrice) || numPrice <= 0 || numPrice > 1000000 || roundedPrice <= 0) {
+        toast(`Enter a valid price (1 to 1,000,000 KES) for "${sName}"`);
+        return;
+      }
+      parsedServices.push({ name: sName, price: roundedPrice });
+    }
+
     try {
       const parsedCities = city
         .split(/[,;\n]+/)
         .map((s) => s.trim())
         .filter(Boolean);
 
+      const wasEditing = editingProviderProfile;
       const res = await apiFetch<{
         profile: Provider;
         token?: string;
@@ -1953,6 +2308,7 @@ export default function App() {
         body: JSON.stringify({
           name: pn.trim(),
           age: providerAge.trim() ? Math.floor(Number(providerAge)) : null,
+          weightKg: parsedWeightKg,
           tribeOrRace: providerTribeOrRace.trim(),
           about: about.trim().slice(0, 500),
           gender,
@@ -1960,7 +2316,7 @@ export default function App() {
           county,
           city: city.trim(),
           citiesEstates: parsedCities,
-          servicesText: ps.trim(),
+          services: parsedServices,
           serviceMode: pm,
           incallPrice: pm === 'Incall' || pm === 'Both' ? Number(incallPrice) || null : null,
           outcallPrice: pm === 'Outcall' || pm === 'Both' ? Number(outcallPrice) || null : null,
@@ -1981,9 +2337,15 @@ export default function App() {
         setUser(res.user);
       }
       setSetupPhotos([]);
+      setEditingProviderProfile(false);
       await refreshBootstrap(res.token || undefined);
-      setTab('wal');
-      toast('Profile saved. Proceeded to Wallet.');
+      if (wasEditing) {
+        setTab('home');
+        toast('Profile updated');
+      } else {
+        setTab('wal');
+        toast('Profile saved. Proceeded to Wallet.');
+      }
     } catch (err) {
       toast(err instanceof Error ? err.message : 'Could not save profile');
     }
@@ -2652,6 +3014,7 @@ export default function App() {
           }}
           nearbyUsers={nearbyUsers}
           nearbyCustomers={nearbyCustomers}
+          avatarVersions={avatarVersions}
           selectedCustomerId={selectedCustomer?.id ?? null}
           onPickCustomer={(c) => {
             setSelectedCustomer(c);
@@ -2683,6 +3046,8 @@ export default function App() {
                 .join('') || 'PU';
             setPinModalCustomer({
               id: user.id,
+              userId: user.id,
+              avatarUrl: resolveAvatarUrl(user.avatarUrl, user.id, avatarVersions),
               name: user.name,
               initials,
               distanceM: 0,
@@ -2722,6 +3087,8 @@ export default function App() {
                 const initials = dotUser.initials || 'PU';
                 setPinModalCustomer({
                   id: dotUser.userId || dotUser.id,
+                  userId: dotUser.userId || dotUser.id,
+                  avatarUrl: resolveAvatarUrl(dotUser.avatarUrl, dotUser.userId || dotUser.id, avatarVersions),
                   name,
                   initials,
                   distanceM: dotUser.distanceM ?? 0,
@@ -2759,6 +3126,7 @@ export default function App() {
               setPinModalFallbackProvider({
                 id: dotUser.providerId || 0,
                 userId: dotUser.userId || null,
+                avatarUrl: resolveAvatarUrl(dotUser.avatarUrl, dotUser.userId, avatarVersions),
                 n: dotUser.name || 'Service Provider',
                 i: dotUser.initials || 'SP',
                 t: 'Live nearby provider',
@@ -2868,7 +3236,9 @@ export default function App() {
           </div>
         </div>
 
-        {user && activeRole !== 'admin' && <LiveChat items={liveChatItems} onSend={sendLiveChat} />}
+        {user && activeRole !== 'admin' && (
+          <LiveChat items={liveChatItems} onSend={sendLiveChat} avatarVersions={avatarVersions} />
+        )}
 
         <div id="toast" className={toastOn ? 'on' : ''}>
           {toastMsg}
@@ -3005,7 +3375,10 @@ export default function App() {
               <div className="list-group">
                 {activity.map((t) => (
                   <div className="row" key={t.id}>
-                    <div className="av">{t.i}</div>
+                    <UserAvatar
+                      url={resolveAvatarUrl(t.avatarUrl, t.providerUserId, avatarVersions)}
+                      initials={t.i}
+                    />
                     <div className="grow">
                       <b>{t.p}</b>
                       <div className="mut tabular">
@@ -3135,7 +3508,10 @@ export default function App() {
                     const targetProv = providers.find((p) => p.id === rc.providerId);
                     return (
                       <div className="row" key={`rc-${rc.providerId}`}>
-                        <div className="av">{rc.providerInitials}</div>
+                        <UserAvatar
+                          url={resolveAvatarUrl(rc.avatarUrl, rc.providerUserId, avatarVersions)}
+                          initials={rc.providerInitials}
+                        />
                         <div className="grow">
                           <b>💬 {rc.providerName}</b>
                           <div className="mut">{rc.lastMessage}</div>
@@ -3164,7 +3540,10 @@ export default function App() {
                 <div className="list-group">
                   {incomingOffers.map((off) => (
                     <div className="row" key={off.id}>
-                      <div className="av">{off.provider_initials}</div>
+                      <UserAvatar
+                        url={resolveAvatarUrl(off.provider_avatar_url, off.provider_user_id, avatarVersions)}
+                        initials={off.provider_initials}
+                      />
                       <div className="grow">
                         <b>
                           {off.provider_name} offered {off.service_name}
@@ -3191,7 +3570,10 @@ export default function App() {
                     const matchedProv = matchedProvIdx >= 0 ? providers[matchedProvIdx] : null;
                     return (
                       <div className="row" key={a.id} style={{ alignItems: 'flex-start' }}>
-                        <div className="av">{a.provider_initials}</div>
+                        <UserAvatar
+                          url={resolveAvatarUrl(a.provider_avatar_url, a.provider_user_id, avatarVersions)}
+                          initials={a.provider_initials}
+                        />
                         <div className="grow">
                           <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
                             {a.alert_type === 'newcomer' && (
@@ -3266,7 +3648,10 @@ export default function App() {
                 <button className="chip" style={{ minHeight: '32px', padding: '4px 10px' }} onClick={() => setOverlay(null)}>
                   ‹
                 </button>
-                <div className="av">{currentProvider.i}</div>
+                <UserAvatar
+                  url={resolveAvatarUrl(currentProvider.avatarUrl, currentProvider.userId, avatarVersions)}
+                  initials={currentProvider.i}
+                />
                 <div style={{ minWidth: 0 }}>
                   <b>{currentProvider.n}</b>
                   <div className="tabular" style={{ fontSize: '12px', color: 'var(--ok)' }}>
@@ -3370,7 +3755,10 @@ export default function App() {
                 <button className="chip" style={{ minHeight: '32px', padding: '4px 10px' }} onClick={() => setOverlay(null)}>
                   ‹
                 </button>
-                <div className="av">{currentProvider.i}</div>
+                <UserAvatar
+                  url={resolveAvatarUrl(currentProvider.avatarUrl, currentProvider.userId, avatarVersions)}
+                  initials={currentProvider.i}
+                />
                 <div className="grow">
                   <b>Reward {currentProvider.n}</b>
                   <div className="mut">1 Coin = KES 1 · Instant credit to provider</div>
@@ -3470,7 +3858,10 @@ export default function App() {
                 <button className="chip" style={{ minHeight: '32px', padding: '4px 10px' }} onClick={() => setOverlay(null)}>
                   ‹
                 </button>
-                <div className="av">{currentProvider.i}</div>
+                <UserAvatar
+                  url={resolveAvatarUrl(currentProvider.avatarUrl, currentProvider.userId, avatarVersions)}
+                  initials={currentProvider.i}
+                />
                 <div className="grow">
                   <b>{currentProvider.n} · Live Cum Show</b>
                   <div className="mut">50 Coins / min · Private external video link</div>
@@ -3645,96 +4036,99 @@ export default function App() {
             </div>
 
             {publicSettingsOpen && (
-              <div className="form-section" style={{ marginTop: 0, marginBottom: '10px' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <div className="form-section-title" style={{ marginBottom: 0 }}>My map &amp; privacy settings</div>
-                  <span className="section-count">100 m pairing</span>
-                </div>
-                {mapStatus?.eligible && (
-                  <div
-                    className="mut"
-                    style={{
-                      marginTop: '8px',
-                      display: 'flex',
-                      justifyContent: 'space-between',
-                      alignItems: 'center',
-                      gap: '8px',
-                    }}
-                  >
-                    <span>
-                      Public map pin:{' '}
-                      {mapStatus.active
-                        ? `active until ${new Date(mapStatus.expiresAt || 0).toLocaleDateString()}`
-                        : 'expired. Renew to appear on the map again'}
-                    </span>
-                    <button type="button" className="chip" onClick={handleRenewMap}>
-                      Renew{mapStatus.renewCost ? ` (${mapStatus.renewCost})` : ''}
+              <>
+                {renderProfilePhotoSection()}
+                <div className="form-section" style={{ marginTop: 0, marginBottom: '10px' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <div className="form-section-title" style={{ marginBottom: 0 }}>My map &amp; privacy settings</div>
+                    <span className="section-count">100 m pairing</span>
+                  </div>
+                  {mapStatus?.eligible && (
+                    <div
+                      className="mut"
+                      style={{
+                        marginTop: '8px',
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        gap: '8px',
+                      }}
+                    >
+                      <span>
+                        Public map pin:{' '}
+                        {mapStatus.active
+                          ? `active until ${new Date(mapStatus.expiresAt || 0).toLocaleDateString()}`
+                          : 'expired. Renew to appear on the map again'}
+                      </span>
+                      <button type="button" className="chip" onClick={handleRenewMap}>
+                        Renew{mapStatus.renewCost ? ` (${mapStatus.renewCost})` : ''}
+                      </button>
+                    </div>
+                  )}
+                  <div className="chips">
+                    <button
+                      type="button"
+                      className={`chip${!user.discreet && !user.invisible ? ' on' : ''}`}
+                      onClick={() => handleSavePublicSettings({ appearOnMap: true })}
+                    >
+                      Appear on map
+                    </button>
+                    <button
+                      type="button"
+                      className={`chip${user.discreet || user.invisible ? ' on' : ''}`}
+                      onClick={() => handleSavePublicSettings({ discreet: true })}
+                    >
+                      Be discreet
+                    </button>
+                    <button
+                      type="button"
+                      className={`chip${user.revealPhone ? ' on' : ''}`}
+                      onClick={() =>
+                        handleSavePublicSettings({
+                          revealPhone: !user.revealPhone,
+                          phone: publicPhoneDraft,
+                        })
+                      }
+                    >
+                      {user.revealPhone ? '📞 Phone revealed' : '🔒 Hide phone'}
                     </button>
                   </div>
-                )}
-                <div className="chips">
+                  <input
+                    className="pop-input"
+                    style={{ marginTop: '10px' }}
+                    placeholder="Service you want (e.g. Massage, Barber, Braids)"
+                    value={publicWantedServiceDraft}
+                    onChange={(e) => setPublicWantedServiceDraft(e.target.value)}
+                  />
+                  <div style={{ display: 'flex', gap: '8px', marginTop: '8px', alignItems: 'center' }}>
+                    <input
+                      className="pop-input tabular"
+                      type="number"
+                      inputMode="numeric"
+                      style={{ marginTop: 0, flex: 1 }}
+                      placeholder="Proposed price (KES)"
+                      value={publicProposedPriceDraft}
+                      onChange={(e) => setPublicProposedPriceDraft(e.target.value)}
+                    />
+                    <input
+                      className="pop-input tabular"
+                      type="tel"
+                      style={{ marginTop: 0, flex: 1.3 }}
+                      placeholder="Phone (optional, e.g. +254 7...)"
+                      value={publicPhoneDraft}
+                      onChange={(e) => setPublicPhoneDraft(e.target.value)}
+                    />
+                  </div>
                   <button
                     type="button"
-                    className={`chip${!user.discreet && !user.invisible ? ' on' : ''}`}
-                    onClick={() => handleSavePublicSettings({ appearOnMap: true })}
+                    className="btn sm"
+                    style={{ marginTop: '10px' }}
+                    onClick={handleSaveAndShowProviders}
                   >
-                    Appear on map
-                  </button>
-                  <button
-                    type="button"
-                    className={`chip${user.discreet || user.invisible ? ' on' : ''}`}
-                    onClick={() => handleSavePublicSettings({ discreet: true })}
-                  >
-                    Be discreet
-                  </button>
-                  <button
-                    type="button"
-                    className={`chip${user.revealPhone ? ' on' : ''}`}
-                    onClick={() =>
-                      handleSavePublicSettings({
-                        revealPhone: !user.revealPhone,
-                        phone: publicPhoneDraft,
-                      })
-                    }
-                  >
-                    {user.revealPhone ? '📞 Phone revealed' : '🔒 Hide phone'}
+                    Save &amp; view service providers
                   </button>
                 </div>
-                <input
-                  className="pop-input"
-                  style={{ marginTop: '10px' }}
-                  placeholder="Service you want (e.g. Massage, Barber, Braids)"
-                  value={publicWantedServiceDraft}
-                  onChange={(e) => setPublicWantedServiceDraft(e.target.value)}
-                />
-                <div style={{ display: 'flex', gap: '8px', marginTop: '8px', alignItems: 'center' }}>
-                  <input
-                    className="pop-input tabular"
-                    type="number"
-                    inputMode="numeric"
-                    style={{ marginTop: 0, flex: 1 }}
-                    placeholder="Proposed price (KES)"
-                    value={publicProposedPriceDraft}
-                    onChange={(e) => setPublicProposedPriceDraft(e.target.value)}
-                  />
-                  <input
-                    className="pop-input tabular"
-                    type="tel"
-                    style={{ marginTop: 0, flex: 1.3 }}
-                    placeholder="Phone (optional, e.g. +254 7...)"
-                    value={publicPhoneDraft}
-                    onChange={(e) => setPublicPhoneDraft(e.target.value)}
-                  />
-                </div>
-                <button
-                  type="button"
-                  className="btn sm"
-                  style={{ marginTop: '10px' }}
-                  onClick={handleSaveAndShowProviders}
-                >
-                  Save &amp; view service providers
-                </button>
-              </div>
+              </>
             )}
 
             {geoError && (
@@ -3779,7 +4173,10 @@ export default function App() {
                     const idx = providers.findIndex((x) => x.id === p.id);
                     return (
                       <button key={p.id} className="row" onClick={() => handlePickProvider(idx)}>
-                        <div className="av">{p.i}</div>
+                        <UserAvatar
+                          url={resolveAvatarUrl(p.avatarUrl, p.userId, avatarVersions)}
+                          initials={p.i}
+                        />
                         <div className="grow">
                           <b>{p.n}</b>
                           <div className="mut tabular">
@@ -3978,7 +4375,11 @@ export default function App() {
                 )}
               </div>
               <div style={{ textAlign: 'center' }}>
-                <div className="av big">{currentProvider.i}</div>
+                <UserAvatar
+                  url={resolveAvatarUrl(currentProvider.avatarUrl, currentProvider.userId, avatarVersions)}
+                  initials={currentProvider.i}
+                  className="av big"
+                />
                 <h1>{currentProvider.n}</h1>
                 <div style={{ display: 'flex', justifyContent: 'center', margin: '6px 0' }}>
                   <StarButton
@@ -4001,6 +4402,9 @@ export default function App() {
                 <div className="mut" style={{ marginTop: '4px' }}>
                   {[
                     currentProvider.age ? `Age ${currentProvider.age}` : null,
+                    typeof currentProvider.weightKg === 'number' && currentProvider.weightKg > 0
+                      ? `Weight: ${currentProvider.weightKg} kg`
+                      : null,
                     currentProvider.tribeOrRace || null,
                     currentProvider.gender,
                     currentProvider.sexualOrientation,
@@ -4064,48 +4468,50 @@ export default function App() {
                 </button>
               </div>
 
-              <div className="card" style={{ marginTop: '10px' }}>
-                <div className="dash-kicker" style={{ marginBottom: '6px' }}>
-                  Services &amp; prices (pay provider directly)
+              {currentProvider.sv.length > 0 && (
+                <div className="card" style={{ marginTop: '10px' }}>
+                  <div className="dash-kicker" style={{ marginBottom: '6px' }}>
+                    SERVICES &amp; PRICES (PAY PROVIDER DIRECTLY)
+                  </div>
+                  {(currentProvider.outcallPrice || currentProvider.incallPrice) && (
+                    <div
+                      className="tabular"
+                      style={{
+                        display: 'flex',
+                        gap: '12px',
+                        padding: '4px 0 8px',
+                        borderBottom: '1px solid rgba(255,255,255,0.07)',
+                        marginBottom: '6px',
+                        fontSize: '13px',
+                      }}
+                    >
+                      {(currentProvider.serviceMode === 'Outcall' ||
+                        currentProvider.serviceMode === 'Both') &&
+                        currentProvider.outcallPrice && (
+                          <span>
+                            Outcall: <b>KES {currentProvider.outcallPrice.toLocaleString()}</b>
+                          </span>
+                        )}
+                      {(currentProvider.serviceMode === 'Incall' ||
+                        currentProvider.serviceMode === 'Both') &&
+                        currentProvider.incallPrice && (
+                          <span>
+                            Incall: <b>KES {currentProvider.incallPrice.toLocaleString()}</b>
+                          </span>
+                        )}
+                    </div>
+                  )}
+                  {currentProvider.sv.map((sItem) => (
+                    <div
+                      key={sItem[0]}
+                      style={{ display: 'flex', justifyContent: 'space-between', padding: '5px 0', fontSize: '13.5px' }}
+                    >
+                      <span>{sItem[0]}</span>
+                      <b className="tabular">KES {sItem[1].toLocaleString()}</b>
+                    </div>
+                  ))}
                 </div>
-                {(currentProvider.outcallPrice || currentProvider.incallPrice) && (
-                  <div
-                    className="tabular"
-                    style={{
-                      display: 'flex',
-                      gap: '12px',
-                      padding: '4px 0 8px',
-                      borderBottom: '1px solid rgba(255,255,255,0.07)',
-                      marginBottom: '6px',
-                      fontSize: '13px',
-                    }}
-                  >
-                    {(currentProvider.serviceMode === 'Outcall' ||
-                      currentProvider.serviceMode === 'Both') &&
-                      currentProvider.outcallPrice && (
-                        <span>
-                          Outcall: <b>KES {currentProvider.outcallPrice}</b>
-                        </span>
-                      )}
-                    {(currentProvider.serviceMode === 'Incall' ||
-                      currentProvider.serviceMode === 'Both') &&
-                      currentProvider.incallPrice && (
-                        <span>
-                          Incall: <b>KES {currentProvider.incallPrice}</b>
-                        </span>
-                      )}
-                  </div>
-                )}
-                {currentProvider.sv.map((sItem) => (
-                  <div
-                    key={sItem[0]}
-                    style={{ display: 'flex', justifyContent: 'space-between', padding: '5px 0', fontSize: '13.5px' }}
-                  >
-                    <span>{sItem[0]}</span>
-                    <b className="tabular">KES {sItem[1]}</b>
-                  </div>
-                ))}
-              </div>
+              )}
 
               {!currentProvider.subscribed ? (
                 <div
@@ -4182,7 +4588,10 @@ export default function App() {
                 <div className="dash-kicker" style={{ margin: 0 }}>Confirm Order</div>
               </div>
               <div className="row" style={{ border: 0, padding: '2px 0 8px' }}>
-                <div className="av">{currentProvider.i}</div>
+                <UserAvatar
+                  url={resolveAvatarUrl(currentProvider.avatarUrl, currentProvider.userId, avatarVersions)}
+                  initials={currentProvider.i}
+                />
                 <div className="grow">
                   <b>{currentProvider.n}</b>
                   <div className="mut tabular">
@@ -4199,7 +4608,7 @@ export default function App() {
                   <div className="grow">
                     <b>{x[0]}</b>
                   </div>
-                  <div className="price">KES {x[1]}</div>
+                  <div className="price">KES {x[1].toLocaleString()}</div>
                 </button>
               ))}
               <div className="chips" style={{ marginTop: '10px' }}>
@@ -4369,17 +4778,34 @@ export default function App() {
             </div>
           )}
 
-        {(activeRole === 'provider' && !myProviderProfile) && (
+        {activeRole === 'provider' && (!myProviderProfile || editingProviderProfile) && (
           <>
             <div className="dash-header">
-              <div>
-                <div className="dash-kicker">Provider Onboarding</div>
-                <h1 style={{ margin: 0 }}>Set up your profile</h1>
+              <div className="grow">
+                <div className="dash-kicker">
+                  {editingProviderProfile ? 'Edit Profile' : 'Provider Onboarding'}
+                </div>
+                <h1 style={{ margin: 0 }}>
+                  {editingProviderProfile ? 'Update your profile' : 'Set up your profile'}
+                </h1>
                 <div className="mut">
-                  Fill what you want and click Save profile &amp; go to Wallet directly (no blocking).
+                  {editingProviderProfile
+                    ? 'Update your details, Weight (KG), and services below.'
+                    : 'Fill what you want and click Save profile & go to Wallet directly (no blocking).'}
                 </div>
               </div>
+              {editingProviderProfile && (
+                <button
+                  type="button"
+                  className="chip"
+                  onClick={() => setEditingProviderProfile(false)}
+                >
+                  Cancel
+                </button>
+              )}
             </div>
+
+            {renderProfilePhotoSection()}
 
             <div className="form-section" style={{ marginTop: 0 }}>
               <div className="form-section-title">Basic Identity</div>
@@ -4405,15 +4831,28 @@ export default function App() {
                   onChange={(e) => setProviderAge(e.target.value)}
                 />
                 <input
-                  id="provider-tribe-race"
-                  className="pop-input"
+                  id="provider-weight"
+                  className="pop-input tabular"
                   style={{ marginTop: 0 }}
-                  maxLength={60}
-                  placeholder="Tribe or race (e.g. Kikuyu, Mixed)"
-                  value={providerTribeOrRace}
-                  onChange={(e) => setProviderTribeOrRace(e.target.value)}
+                  type="number"
+                  inputMode="decimal"
+                  min={1}
+                  max={500}
+                  step="0.1"
+                  placeholder="Weight (KG)"
+                  value={providerWeight}
+                  onChange={(e) => setProviderWeight(e.target.value)}
                 />
               </div>
+              <input
+                id="provider-tribe-race"
+                className="pop-input"
+                style={{ marginTop: '8px' }}
+                maxLength={60}
+                placeholder="Tribe or race (e.g. Kikuyu, Mixed)"
+                value={providerTribeOrRace}
+                onChange={(e) => setProviderTribeOrRace(e.target.value)}
+              />
               <textarea
                 id="about"
                 className="pop-textarea"
@@ -4506,14 +4945,71 @@ export default function App() {
 
             <div className="form-section">
               <div className="form-section-title">Services, Pricing &amp; Contact</div>
-              <input
-                id="ps"
-                className="pop-input"
-                style={{ marginTop: '4px' }}
-                placeholder="Service offered (e.g. Massage, Barber, Braids)"
-                value={ps}
-                onChange={(e) => setPs(e.target.value)}
-              />
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginTop: '4px' }}>
+                {servicesList.map((svcRow, idx) => (
+                  <div key={idx} style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
+                    <input
+                      className="pop-input"
+                      style={{ marginTop: 0, flex: 1.5 }}
+                      maxLength={40}
+                      placeholder="Service name (e.g. Massage)"
+                      value={svcRow.name}
+                      onChange={(e) =>
+                        setServicesList((prev) =>
+                          prev.map((item, i) => (i === idx ? { ...item, name: e.target.value } : item))
+                        )
+                      }
+                    />
+                    <input
+                      className="pop-input tabular"
+                      style={{ marginTop: 0, flex: 1 }}
+                      type="number"
+                      inputMode="decimal"
+                      min={1}
+                      max={1000000}
+                      step="any"
+                      placeholder="Price (KES)"
+                      value={svcRow.price}
+                      onChange={(e) =>
+                        setServicesList((prev) =>
+                          prev.map((item, i) => (i === idx ? { ...item, price: e.target.value } : item))
+                        )
+                      }
+                    />
+                    {servicesList.length > 1 && (
+                      <button
+                        type="button"
+                        className="chip"
+                        style={{ minHeight: '46px', padding: '0 10px' }}
+                        aria-label={`Remove service ${idx + 1}`}
+                        onClick={() =>
+                          setServicesList((prev) => prev.filter((_, i) => i !== idx))
+                        }
+                      >
+                        🗑
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+              <button
+                type="button"
+                className="btn ghost sm"
+                style={{ marginTop: '8px', opacity: servicesList.length >= 10 ? 0.5 : 1 }}
+                disabled={servicesList.length >= 10}
+                onClick={() => {
+                  if (servicesList.length < 10) {
+                    setServicesList((prev) => [...prev, { name: '', price: '' }]);
+                  }
+                }}
+              >
+                + Add Service
+              </button>
+              {servicesList.length >= 10 && (
+                <div className="mut" style={{ marginTop: '4px' }}>
+                  Maximum 10 services
+                </div>
+              )}
               <div className="chips">
                 {(['Outcall', 'Incall', 'Both'] as const).map((mOpt) => (
                   <button
@@ -4610,68 +5106,78 @@ export default function App() {
               )}
             </div>
 
-            <div className="form-section">
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <div>
-                  <div className="form-section-title" style={{ marginBottom: '2px' }}>Upload photos ({setupPhotos.length}/2)</div>
-                  <div className="mut">Optional now · Min 1, max 2 photos</div>
+            {!editingProviderProfile && (
+              <div className="form-section">
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <div>
+                    <div className="form-section-title" style={{ marginBottom: '2px' }}>Upload photos ({setupPhotos.length}/2)</div>
+                    <div className="mut">Optional now · Min 1, max 2 photos</div>
+                  </div>
+                  <button
+                    type="button"
+                    className="chip on"
+                    disabled={setupPhotos.length >= 2}
+                    style={setupPhotos.length >= 2 ? { opacity: 0.45 } : undefined}
+                    onClick={() => setupPhotoInputRef.current?.click()}
+                  >
+                    + Upload
+                  </button>
+                  <input
+                    ref={setupPhotoInputRef}
+                    type="file"
+                    multiple
+                    accept="image/png,image/jpeg,image/webp"
+                    style={{ display: 'none' }}
+                    onChange={handleAddSetupPhoto}
+                  />
                 </div>
-                <button
-                  type="button"
-                  className="chip on"
-                  disabled={setupPhotos.length >= 2}
-                  style={setupPhotos.length >= 2 ? { opacity: 0.45 } : undefined}
-                  onClick={() => setupPhotoInputRef.current?.click()}
-                >
-                  + Upload
-                </button>
-                <input
-                  ref={setupPhotoInputRef}
-                  type="file"
-                  multiple
-                  accept="image/png,image/jpeg,image/webp"
-                  style={{ display: 'none' }}
-                  onChange={handleAddSetupPhoto}
-                />
+                {setupPhotos.length > 0 && (
+                  <div className="photo-grid">
+                    {setupPhotos.map((phItem, idx) => (
+                      <div className="photo-tile" key={idx}>
+                        <img src={phItem.dataUrl} alt={`Upload ${idx + 1}`} />
+                        <button
+                          type="button"
+                          className="photo-del"
+                          aria-label="Remove photo"
+                          onClick={() => handleRemoveSetupPhoto(idx)}
+                        >
+                          ×
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
-              {setupPhotos.length > 0 && (
-                <div className="photo-grid">
-                  {setupPhotos.map((phItem, idx) => (
-                    <div className="photo-tile" key={idx}>
-                      <img src={phItem.dataUrl} alt={`Upload ${idx + 1}`} />
-                      <button
-                        type="button"
-                        className="photo-del"
-                        aria-label="Remove photo"
-                        onClick={() => handleRemoveSetupPhoto(idx)}
-                      >
-                        ×
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
+            )}
 
             <button className="btn" style={{ marginTop: '12px' }} onClick={handleSaveProfile}>
-              Save profile &amp; go to Wallet
+              {editingProviderProfile ? 'Save changes' : 'Save profile & go to Wallet'}
             </button>
-            <button
-              className="btn ghost"
-              style={{ marginTop: '8px' }}
-              onClick={() => setAgencyFormMode('register')}
-            >
-              🏢 Register Agency instead
-            </button>
+            {!editingProviderProfile && (
+              <button
+                className="btn ghost"
+                style={{ marginTop: '8px' }}
+                onClick={() => setAgencyFormMode('register')}
+              >
+                🏢 Register Agency instead
+              </button>
+            )}
           </>
         )}
 
-        {user && tab === 'home' && agencyOwnerPanel}
+        {user && tab === 'home' && !editingProviderProfile && agencyOwnerPanel && (
+          <>
+            {agencyOwnerPanel}
+            {renderProfilePhotoSection()}
+          </>
+        )}
 
         {user &&
           activeRole === 'provider' &&
           myProviderProfile &&
           myProviderProfile.kind !== 'agency' &&
+          !editingProviderProfile &&
           tab === 'home' &&
           !providerExpired &&
           overlay === 'cust_chat' &&
@@ -4682,7 +5188,10 @@ export default function App() {
                   <button className="chip" style={{ minHeight: '32px', padding: '4px 10px' }} onClick={() => setOverlay(null)}>
                     ‹
                   </button>
-                  <div className="av">{selectedCustomer.initials}</div>
+                  <UserAvatar
+                    url={resolveAvatarUrl(selectedCustomer.avatarUrl, selectedCustomer.userId || selectedCustomer.id, avatarVersions)}
+                    initials={selectedCustomer.initials}
+                  />
                   <div style={{ minWidth: 0 }}>
                     <b>{selectedCustomer.name}</b>
                     <div className="tabular" style={{ fontSize: '12px', color: 'var(--ok)' }}>
@@ -4726,6 +5235,7 @@ export default function App() {
           activeRole === 'provider' &&
           myProviderProfile &&
           myProviderProfile.kind !== 'agency' &&
+          !editingProviderProfile &&
           tab === 'home' &&
           !providerExpired &&
           overlay === 'cust_offer' &&
@@ -4748,7 +5258,7 @@ export default function App() {
                   <div className="grow">
                     <b>{sItem[0]}</b>
                   </div>
-                  <div className="price">KES {sItem[1]}</div>
+                  <div className="price">KES {sItem[1].toLocaleString()}</div>
                 </button>
               ))}
               <input
@@ -4767,21 +5277,28 @@ export default function App() {
           activeRole === 'provider' &&
           myProviderProfile &&
           myProviderProfile.kind !== 'agency' &&
+          !editingProviderProfile &&
           tab === 'home' &&
           !providerExpired &&
           !overlay && (
             <>
               <div className="dash-header" style={{ flexDirection: 'column', gap: '10px' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', width: '100%', gap: '10px' }}>
-                  <div className="grow">
-                    <div className="dash-kicker">Service Provider</div>
-                    <div className="big" style={{ fontSize: '22px', lineHeight: 1.15 }}>
-                      HABARI, {providerFirstName}.
-                    </div>
-                    <div className="mut tabular" style={{ marginTop: '3px' }}>
-                      {nearbyCustomers.length} nearby customer
-                      {nearbyCustomers.length === 1 ? '' : 's'} · {providerDash.requests.length} new
-                      request{providerDash.requests.length === 1 ? '' : 's'}
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0, flex: 1 }}>
+                    <UserAvatar
+                      url={resolveAvatarUrl(myProviderProfile.avatarUrl, user.id, avatarVersions)}
+                      initials={myProviderProfile.i}
+                    />
+                    <div className="grow">
+                      <div className="dash-kicker">Service Provider</div>
+                      <div className="big" style={{ fontSize: '22px', lineHeight: 1.15 }}>
+                        HABARI, {providerFirstName}.
+                      </div>
+                      <div className="mut tabular" style={{ marginTop: '3px' }}>
+                        {nearbyCustomers.length} nearby customer
+                        {nearbyCustomers.length === 1 ? '' : 's'} · {providerDash.requests.length} new
+                        request{providerDash.requests.length === 1 ? '' : 's'}
+                      </div>
                     </div>
                   </div>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', alignItems: 'flex-end', flexShrink: 0 }}>
@@ -4818,8 +5335,17 @@ export default function App() {
                   >
                     {user.locationOn ? '📍 Location On' : '📍 Location Off'}
                   </button>
+                  <button
+                    type="button"
+                    className="chip"
+                    onClick={openEditProviderProfile}
+                  >
+                    ✏️ Edit profile
+                  </button>
                 </div>
               </div>
+
+              {renderProfilePhotoSection()}
 
               {geoError && (
                 <div className="alert-card warn">
@@ -5023,7 +5549,10 @@ export default function App() {
                     <div className="list-group">
                       {nearbyCustomers.map((c) => (
                         <div className="row" key={c.id}>
-                          <div className="av">{c.initials}</div>
+                          <UserAvatar
+                            url={resolveAvatarUrl(c.avatarUrl, c.userId || c.id, avatarVersions)}
+                            initials={c.initials}
+                          />
                           <div className="grow">
                             <b>{c.name}</b>
                             <div className="mut tabular">
@@ -6130,18 +6659,26 @@ export default function App() {
             </div>
 
             <div className="row" style={{ border: 0, padding: '2px 0 6px' }}>
-              <div className="av" style={{ background: '#FE2C55', color: '#FFFFFF' }}>
-                {pinModalProvider.i}
-              </div>
+              <UserAvatar
+                url={resolveAvatarUrl(pinModalProvider.avatarUrl, pinModalProvider.userId, avatarVersions)}
+                initials={pinModalProvider.i}
+                style={{ background: '#FE2C55', color: '#FFFFFF' }}
+              />
               <div className="grow">
                 <b style={{ fontSize: '17px' }}>{pinModalProvider.n}</b>
                 <div className="mut tabular">
                   {pinModalProvider.t} · {pinModalProvider.d} m away
                 </div>
-                {(pinModalProvider.age || pinModalProvider.tribeOrRace || pinModalProvider.gender) && (
+                {(pinModalProvider.age ||
+                  (typeof pinModalProvider.weightKg === 'number' && pinModalProvider.weightKg > 0) ||
+                  pinModalProvider.tribeOrRace ||
+                  pinModalProvider.gender) && (
                   <div className="mut">
                     {[
                       pinModalProvider.age ? `Age ${pinModalProvider.age}` : null,
+                      typeof pinModalProvider.weightKg === 'number' && pinModalProvider.weightKg > 0
+                        ? `Weight: ${pinModalProvider.weightKg} kg`
+                        : null,
                       pinModalProvider.tribeOrRace || null,
                       pinModalProvider.gender || null,
                     ]
@@ -6177,31 +6714,45 @@ export default function App() {
               </div>
             )}
 
-            <div className="card" style={{ marginTop: '10px' }}>
-              <div className="dash-kicker">Services offered</div>
-              <div style={{ marginTop: '6px', display: 'flex', flexDirection: 'column', gap: '5px' }}>
-                {pinModalProvider.sv.slice(0, 4).map((svc) => (
-                  <div
-                    key={svc[0]}
-                    style={{ display: 'flex', justifyContent: 'space-between', fontSize: '13px' }}
-                  >
-                    <span>{svc[0]}</span>
-                    <b className="tabular">KES {svc[1]}</b>
-                  </div>
-                ))}
-              </div>
-              {(pinModalProvider.outcallPrice !== null || pinModalProvider.incallPrice !== null) && (
-                <div className="mut tabular" style={{ marginTop: '8px', paddingTop: '6px', borderTop: '1px solid rgba(255,255,255,0.06)' }}>
-                  {pinModalProvider.serviceMode}
-                  {pinModalProvider.outcallPrice !== null
-                    ? ` · Outcall KES ${pinModalProvider.outcallPrice}`
-                    : ''}
-                  {pinModalProvider.incallPrice !== null
-                    ? ` · Incall KES ${pinModalProvider.incallPrice}`
-                    : ''}
+            {pinModalProvider.sv.length > 0 && (
+              <div className="card" style={{ marginTop: '10px' }}>
+                <div className="dash-kicker" style={{ marginBottom: '6px' }}>
+                  SERVICES &amp; PRICES (PAY PROVIDER DIRECTLY)
                 </div>
-              )}
-            </div>
+                {(pinModalProvider.outcallPrice !== null || pinModalProvider.incallPrice !== null) && (
+                  <div
+                    className="tabular"
+                    style={{
+                      display: 'flex',
+                      gap: '12px',
+                      padding: '4px 0 8px',
+                      borderBottom: '1px solid rgba(255,255,255,0.07)',
+                      marginBottom: '6px',
+                      fontSize: '13px',
+                    }}
+                  >
+                    {pinModalProvider.serviceMode}
+                    {pinModalProvider.outcallPrice !== null
+                      ? ` · Outcall: KES ${pinModalProvider.outcallPrice.toLocaleString()}`
+                      : ''}
+                    {pinModalProvider.incallPrice !== null
+                      ? ` · Incall: KES ${pinModalProvider.incallPrice.toLocaleString()}`
+                      : ''}
+                  </div>
+                )}
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
+                  {pinModalProvider.sv.map((svc) => (
+                    <div
+                      key={svc[0]}
+                      style={{ display: 'flex', justifyContent: 'space-between', fontSize: '13px' }}
+                    >
+                      <span>{svc[0]}</span>
+                      <b className="tabular">KES {svc[1].toLocaleString()}</b>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
 
             <div className="card" style={{ marginTop: '8px' }}>
               <div className="dash-kicker">Contact</div>
@@ -6247,7 +6798,7 @@ export default function App() {
         </div>
       )}
 
-      {/* Yellow Public User Map Pin Modal (NO photo — only optional phone, wanted service & proposed price) */}
+      {/* Yellow Public User Map Pin Modal */}
       {pinModalCustomer && (
         <div
           className="pop-modal-backdrop"
@@ -6285,14 +6836,28 @@ export default function App() {
               </button>
             </div>
 
-            <div style={{ padding: '2px 0 6px' }}>
-              <b style={{ fontSize: '18px' }}>{pinModalCustomer.name}</b>
-              <div className="mut tabular">
-                {pinModalCustomer.distanceM === 0
-                  ? 'Your location on the map'
-                  : `${pinModalCustomer.distanceM} m away`}
-              </div>
-            </div>
+            {(() => {
+              const custAvatar = resolveAvatarUrl(
+                pinModalCustomer.avatarUrl,
+                pinModalCustomer.userId || pinModalCustomer.id,
+                avatarVersions
+              );
+              return (
+                <div style={{ display: 'flex', alignItems: 'center', gap: '10px', padding: '2px 0 6px' }}>
+                  {custAvatar && (
+                    <UserAvatar url={custAvatar} initials={pinModalCustomer.initials} />
+                  )}
+                  <div>
+                    <b style={{ fontSize: '18px' }}>{pinModalCustomer.name}</b>
+                    <div className="mut tabular">
+                      {pinModalCustomer.distanceM === 0
+                        ? 'Your location on the map'
+                        : `${pinModalCustomer.distanceM} m away`}
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
 
             <div className="card" style={{ marginTop: '8px' }}>
               <div className="dash-kicker">Service wanted</div>

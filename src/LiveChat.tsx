@@ -6,13 +6,95 @@ export interface ChatItem {
   id: number;
   at: number;
   kind: ChatKind;
+  userId?: string;
+  avatarUrl?: string | null;
   name: string;
   text?: string;
   target?: string;
   amount?: number;
 }
 
-const VISIBLE = 4;
+const MAX_RENDERED = 40;
+const MAX_CHARS = 100;
+
+const COMMENT_PALETTE: { bg: string; fg: string }[] = [
+  { bg: 'rgba(190, 24, 60, 0.9)', fg: '#FFFFFF' },   // Crimson
+  { bg: 'rgba(37, 244, 238, 0.92)', fg: '#0B0F17' }, // TikTok Cyan
+  { bg: 'rgba(109, 40, 217, 0.9)', fg: '#FFFFFF' },  // Violet
+  { bg: 'rgba(29, 78, 216, 0.9)', fg: '#FFFFFF' },   // Blue
+  { bg: 'rgba(245, 158, 11, 0.94)', fg: '#0B0F17' }, // Amber
+  { bg: 'rgba(4, 120, 87, 0.9)', fg: '#FFFFFF' },    // Emerald
+  { bg: 'rgba(157, 23, 77, 0.9)', fg: '#FFFFFF' },   // Magenta
+];
+
+function cardStyleFor(item: ChatItem): { bg: string; fg: string } {
+  if (item.kind !== 'comment' && item.kind !== 'question') {
+    return { bg: 'rgba(0,0,0,0.46)', fg: '#FFFFFF' };
+  }
+  const key = item.userId || item.name || 'anon';
+  let h = 0;
+  for (let i = 0; i < key.length; i++) {
+    h = ((h << 5) - h + key.charCodeAt(i)) | 0;
+  }
+  return COMMENT_PALETTE[Math.abs(h) % COMMENT_PALETTE.length];
+}
+
+function ChatAvatar({
+  src,
+  name,
+  fg,
+}: {
+  src?: string | null;
+  name: string;
+  fg: string;
+}) {
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [src]);
+
+  if (src && !failed) {
+    return (
+      <img
+        src={src}
+        alt=""
+        loading="lazy"
+        onError={() => setFailed(true)}
+        style={{
+          width: '18px',
+          height: '18px',
+          borderRadius: '50%',
+          objectFit: 'cover',
+          flexShrink: 0,
+          border: '1px solid rgba(255,255,255,0.28)',
+          display: 'block',
+        }}
+      />
+    );
+  }
+
+  const initial = (name || '?').trim().slice(0, 1).toUpperCase() || '?';
+  return (
+    <span
+      aria-hidden="true"
+      style={{
+        width: '18px',
+        height: '18px',
+        borderRadius: '50%',
+        background: fg === '#0B0F17' ? 'rgba(11,15,23,0.16)' : 'rgba(255,255,255,0.2)',
+        color: fg,
+        fontSize: '9.5px',
+        fontWeight: 800,
+        display: 'inline-grid',
+        placeItems: 'center',
+        flexShrink: 0,
+      }}
+    >
+      {initial}
+    </span>
+  );
+}
 
 function describe(item: ChatItem): { icon: string; body: React.ReactNode; accent?: string } {
   switch (item.kind) {
@@ -78,26 +160,61 @@ function describe(item: ChatItem): { icon: string; body: React.ReactNode; accent
 export function LiveChat({
   items,
   onSend,
+  avatarVersions,
 }: {
   items: ChatItem[];
   onSend: (text: string, isQuestion: boolean) => Promise<void>;
+  avatarVersions?: Record<string, number | null>;
 }) {
   const [open, setOpen] = useState(true);
   const [text, setText] = useState('');
   const [question, setQuestion] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [hasNew, setHasNew] = useState(false);
   const listRef = useRef<HTMLDivElement | null>(null);
+  const atBottomRef = useRef(true);
+  const lastTopIdRef = useRef<number | null>(null);
+
+  const shown = items.slice(-MAX_RENDERED);
+  const charCount = Array.from(text).length;
 
   useEffect(() => {
     const el = listRef.current;
-    if (el) {
+    const latestId = shown.length ? shown[shown.length - 1].id : null;
+    const isNewItem = latestId !== null && latestId !== lastTopIdRef.current;
+    lastTopIdRef.current = latestId;
+
+    if (!el || !open) return;
+    if (atBottomRef.current) {
       el.scrollTop = el.scrollHeight;
+      setHasNew(false);
+    } else if (isNewItem) {
+      setHasNew(true);
     }
-  }, [items, open]);
+  }, [shown, open]);
+
+  const handleScroll = () => {
+    const el = listRef.current;
+    if (!el) return;
+    const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight <= 24;
+    atBottomRef.current = nearBottom;
+    if (nearBottom) {
+      setHasNew(false);
+    }
+  };
+
+  const jumpToBottom = () => {
+    const el = listRef.current;
+    if (!el) return;
+    atBottomRef.current = true;
+    setHasNew(false);
+    el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+    el.scrollTop = el.scrollHeight;
+  };
 
   const send = async () => {
     const t = text.trim();
-    if (!t || busy) return;
+    if (!t || busy || Array.from(t).length > MAX_CHARS) return;
     setBusy(true);
     try {
       await onSend(t, question);
@@ -108,8 +225,6 @@ export function LiveChat({
       setBusy(false);
     }
   };
-
-  const shown = items.slice(-VISIBLE);
 
   return (
     <div
@@ -126,47 +241,104 @@ export function LiveChat({
         gap: '4px',
       }}
     >
-      <style>{`@keyframes lcIn{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:translateY(0)}}`}</style>
+      <style>{`
+        @keyframes lcIn{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:translateY(0)}}
+        .lc-scroll::-webkit-scrollbar{width:3px}
+        .lc-scroll::-webkit-scrollbar-thumb{background:rgba(255,255,255,0.28);border-radius:999px}
+      `}</style>
       {open && (
         <div
           ref={listRef}
           role="log"
           aria-live="polite"
+          onScroll={handleScroll}
+          className="lc-scroll"
           style={{
             display: 'flex',
             flexDirection: 'column',
-            justifyContent: 'flex-end',
             gap: '3px',
             maxHeight: '96px',
-            overflow: 'hidden',
-            WebkitMaskImage: 'linear-gradient(to bottom, transparent 0, #000 35%)',
-            maskImage: 'linear-gradient(to bottom, transparent 0, #000 35%)',
+            overflowY: 'auto',
+            pointerEvents: 'auto',
+            scrollbarWidth: 'thin',
+            scrollbarColor: 'rgba(255,255,255,0.28) transparent',
+            paddingRight: '2px',
           }}
         >
-          {shown.map((it) => {
+          {shown.map((it, idx) => {
             const d = describe(it);
+            const palette = cardStyleFor(it);
+            const resolvedAvatar =
+              it.userId && avatarVersions && it.userId in avatarVersions
+                ? avatarVersions[it.userId] !== null
+                  ? `/api/avatars/${it.userId}?v=${avatarVersions[it.userId]}`
+                  : null
+                : it.avatarUrl ?? null;
+
             return (
               <div
                 key={it.id}
                 style={{
+                  marginTop: idx === 0 ? 'auto' : undefined,
                   animation: 'lcIn 0.28s ease-out',
-                  background: 'rgba(0,0,0,0.46)',
-                  color: '#fff',
+                  background: palette.bg,
+                  color: palette.fg,
                   fontSize: '11.5px',
                   lineHeight: 1.3,
-                  padding: '3px 8px',
+                  padding: '3px 7px',
                   borderRadius: '10px',
                   borderLeft: d.accent ? `2px solid ${d.accent}` : '2px solid transparent',
                   wordBreak: 'break-word',
+                  display: 'flex',
+                  alignItems: 'flex-start',
+                  gap: '5px',
                 }}
               >
-                {d.icon && (
-                  <span style={{ marginRight: '4px', color: d.accent, fontWeight: 800 }}>{d.icon}</span>
-                )}
-                <span style={{ opacity: it.kind === 'comment' || it.kind === 'question' ? 1 : 0.9 }}>{d.body}</span>
+                <ChatAvatar src={resolvedAvatar} name={it.name} fg={palette.fg} />
+                <span style={{ minWidth: 0, flex: 1 }}>
+                  {d.icon && (
+                    <span
+                      style={{
+                        marginRight: '4px',
+                        color:
+                          it.kind === 'question'
+                            ? palette.fg === '#0B0F17'
+                              ? '#0B0F17'
+                              : '#25F4EE'
+                            : d.accent,
+                        fontWeight: 800,
+                      }}
+                    >
+                      {d.icon}
+                    </span>
+                  )}
+                  <span style={{ opacity: it.kind === 'comment' || it.kind === 'question' ? 1 : 0.92 }}>
+                    {d.body}
+                  </span>
+                </span>
               </div>
             );
           })}
+        </div>
+      )}
+      {open && hasNew && (
+        <div style={{ display: 'flex', justifyContent: 'flex-start', pointerEvents: 'auto' }}>
+          <button
+            type="button"
+            onClick={jumpToBottom}
+            style={{
+              border: '1px solid rgba(255,255,255,0.22)',
+              background: 'rgba(13,15,23,0.88)',
+              color: '#25F4EE',
+              fontSize: '10.5px',
+              fontWeight: 700,
+              padding: '2px 8px',
+              borderRadius: '999px',
+              cursor: 'pointer',
+            }}
+          >
+            ↓ New
+          </button>
         </div>
       )}
       <div style={{ display: 'flex', gap: '4px', pointerEvents: 'auto', alignItems: 'center' }}>
@@ -193,7 +365,7 @@ export function LiveChat({
           <>
             <input
               value={text}
-              maxLength={200}
+              maxLength={MAX_CHARS}
               onChange={(e) => setText(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === 'Enter') void send();
@@ -213,6 +385,19 @@ export function LiveChat({
                 outline: 'none',
               }}
             />
+            {text.length > 0 && (
+              <span
+                className="tabular"
+                style={{
+                  fontSize: '9.5px',
+                  fontWeight: 700,
+                  color: charCount >= 90 ? '#FE2C55' : 'rgba(255,255,255,0.55)',
+                  flexShrink: 0,
+                }}
+              >
+                {charCount}/{MAX_CHARS}
+              </span>
+            )}
             <button
               type="button"
               aria-label="Ask as a question"
@@ -237,7 +422,7 @@ export function LiveChat({
             <button
               type="button"
               aria-label="Send"
-              disabled={busy || !text.trim()}
+              disabled={busy || !text.trim() || charCount > MAX_CHARS}
               onClick={() => void send()}
               style={{
                 width: '26px',
@@ -250,7 +435,7 @@ export function LiveChat({
                 padding: 0,
                 cursor: 'pointer',
                 flexShrink: 0,
-                opacity: busy || !text.trim() ? 0.5 : 1,
+                opacity: busy || !text.trim() || charCount > MAX_CHARS ? 0.5 : 1,
               }}
             >
               ➤

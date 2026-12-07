@@ -127,6 +127,24 @@ function makeSeedSvg(bg, acc, label) {
   return Buffer.from(svg, 'utf8');
 }
 
+function validateImageMagic(buf, mimeType) {
+  if (!Buffer.isBuffer(buf) || buf.length < 4) return false;
+  if (mimeType === 'image/jpeg') {
+    return buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff;
+  }
+  if (mimeType === 'image/png') {
+    return buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47;
+  }
+  if (mimeType === 'image/webp') {
+    return (
+      buf.length >= 12 &&
+      buf.toString('ascii', 0, 4) === 'RIFF' &&
+      buf.toString('ascii', 8, 12) === 'WEBP'
+    );
+  }
+  return false;
+}
+
 // =========================================================================
 // In-Memory Stores (No database and no Redis)
 // =========================================================================
@@ -576,8 +594,21 @@ function serializeAgencyDetails(row) {
   };
 }
 
+function getUserAvatarUrl(userOrId) {
+  const u = typeof userOrId === 'string' ? users.get(userOrId) : userOrId;
+  if (!u || !u.avatarData || !u.avatarVersion) return null;
+  return `/api/avatars/${u.id}?v=${u.avatarVersion}`;
+}
+
 function serializeAgencyPublic(row) {
-  return { id: row.id, name: row.name, starCount: Number(row.starCount || 0), ...serializeAgencyDetails(row) };
+  return {
+    id: row.id,
+    userId: row.userId || null,
+    avatarUrl: row.userId ? getUserAvatarUrl(row.userId) : null,
+    name: row.name,
+    starCount: Number(row.starCount || 0),
+    ...serializeAgencyDetails(row),
+  };
 }
 
 function getProviderPhotos(providerId) {
@@ -611,10 +642,12 @@ function serializeProvider(row, includePrivatePhone = false, distanceOverride, v
   return {
     id: row.id,
     userId: row.userId,
+    avatarUrl: row.userId ? getUserAvatarUrl(row.userId) : null,
     n: row.name,
     i: row.initials,
     t: row.trade,
     age: row.age ?? null,
+    weightKg: typeof row.weightKg === 'number' ? row.weightKg : null,
     tribeOrRace: row.tribeOrRace || '',
     d: distanceOverride ?? row.distanceM,
     a: row.angle,
@@ -1008,6 +1041,7 @@ function computeNearbyFor(lat, lng, _requesterRole, excludeSocketId) {
         id,
         userId: entry.userId || null,
         providerId: entry.providerId || null,
+        avatarUrl: getUserAvatarUrl(entry.userId || targetRec?.userId),
         name: entry.name || (isDriverOrProvider(entry.role) ? 'Service Provider' : 'Public User'),
         initials: makeInitials(entry.name || (isDriverOrProvider(entry.role) ? 'SP' : 'PU')),
         lat: entry.lat,
@@ -1057,7 +1091,8 @@ function chatDisplayName(u) {
 
 function pushChat(item) {
   if (!LIVECHAT_KINDS.has(item.kind)) return null;
-  const full = { id: nextChatId++, at: Date.now(), ...item };
+  const avatarUrl = item.avatarUrl !== undefined ? item.avatarUrl : item.userId ? getUserAvatarUrl(item.userId) : null;
+  const full = { id: nextChatId++, at: Date.now(), ...item, avatarUrl };
   liveChat.push(full);
   if (liveChat.length > LIVECHAT_MAX) liveChat.shift();
   io.emit('event', { type: 'livechat:item', data: full });
@@ -1131,14 +1166,22 @@ function savePublicMapLocation(u, lat, lng) {
 }
 
 app.get('/api/livechat', requireAuth, (_req, res) => {
-  res.json({ items: liveChat.slice(-40) });
+  const items = liveChat.slice(-40).map((item) => ({
+    ...item,
+    avatarUrl: item.userId ? getUserAvatarUrl(item.userId) : item.avatarUrl || null,
+  }));
+  res.json({ items });
 });
 
 app.post('/api/livechat/comment', requireAuth, (req, res) => {
   const u = users.get(req.session.userId);
-  const text = typeof req.body?.text === 'string' ? req.body.text.replace(/\s+/g, ' ').trim().slice(0, 200) : '';
+  const text = typeof req.body?.text === 'string' ? req.body.text.replace(/\s+/g, ' ').trim() : '';
   if (!text) {
     res.status(400).json({ error: 'Type a message' });
+    return;
+  }
+  if (Array.from(text).length > 100) {
+    res.status(400).json({ error: 'Message must be 100 characters or fewer' });
     return;
   }
   const blocked = chatTextAllowed(req.session.userId, text);
@@ -1217,6 +1260,8 @@ app.get('/api/map/participants', requireAuth, (req, res) => {
       key: `u:${u.id}`,
       kind: 'public',
       id: u.id,
+      userId: u.id,
+      avatarUrl: getUserAvatarUrl(u),
       name: chatDisplayName(u),
       lat: u.mapLat,
       lng: u.mapLng,
@@ -1234,6 +1279,8 @@ app.get('/api/map/participants', requireAuth, (req, res) => {
       key: `p:${p.id}`,
       kind: 'provider',
       id: p.id,
+      userId: p.userId || null,
+      avatarUrl: p.userId ? getUserAvatarUrl(p.userId) : null,
       name: p.name,
       trade: p.trade,
       lat: coarse(lat),
@@ -1453,6 +1500,60 @@ app.get('/api/photos/:id', (req, res) => {
   res.send(row.imageData);
 });
 
+app.get('/api/avatars/:userId', (req, res) => {
+  const u = users.get(req.params.userId);
+  if (!u || !u.avatarData || !u.avatarMime) {
+    res.status(404).send('Not found');
+    return;
+  }
+  res.setHeader('Content-Type', u.avatarMime);
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Cache-Control', 'public, max-age=3600');
+  res.send(u.avatarData);
+});
+
+app.post('/api/profile/photo', requireAuth, (req, res) => {
+  const u = users.get(req.session.userId);
+  if (!u || u.isGuest) {
+    res.status(403).json({ error: 'Register an account to upload a profile photo' });
+    return;
+  }
+  const raw = typeof req.body?.imageData === 'string' ? req.body.imageData.trim() : '';
+  const match = raw.match(/^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/);
+  if (!match) {
+    res.status(400).json({ error: 'Upload a valid JPEG, PNG, or WebP image' });
+    return;
+  }
+  const mimeType = match[1];
+  const buf = Buffer.from(match[2], 'base64');
+  if (buf.length === 0 || buf.length > 300 * 1024) {
+    res.status(400).json({ error: 'Profile photo must be 300 KB or smaller' });
+    return;
+  }
+  if (!validateImageMagic(buf, mimeType)) {
+    res.status(400).json({ error: 'Invalid or corrupted image file' });
+    return;
+  }
+  u.avatarMime = mimeType;
+  u.avatarData = buf;
+  u.avatarVersion = Date.now();
+  broadcast('avatar:changed', { userId: u.id, avatarVersion: u.avatarVersion });
+  res.json({ ok: true, avatarVersion: u.avatarVersion, avatarUrl: getUserAvatarUrl(u) });
+});
+
+app.delete('/api/profile/photo', requireAuth, (req, res) => {
+  const u = users.get(req.session.userId);
+  if (!u || u.isGuest) {
+    res.status(403).json({ error: 'Register an account to manage your profile photo' });
+    return;
+  }
+  u.avatarMime = null;
+  u.avatarData = null;
+  u.avatarVersion = null;
+  broadcast('avatar:changed', { userId: u.id, avatarVersion: null });
+  res.json({ ok: true, avatarVersion: null, avatarUrl: null });
+});
+
 app.post('/api/auth/register', (req, res) => {
   const { username, password, role } = req.body || {};
   const cleanUser = typeof username === 'string' ? username.trim() : '';
@@ -1504,7 +1605,7 @@ app.post('/api/auth/register', (req, res) => {
   users.set(userId, newUserRow);
   usersByName.set(cleanUser.toLowerCase(), userId);
   startPublicMapWindow(newUserRow, 0, 'initial');
-  pushChat({ kind: 'join', name: cleanUser });
+  pushChat({ kind: 'join', userId, name: cleanUser });
   scheduleMapChanged();
 
   if (role === 'provider') {
@@ -1534,6 +1635,7 @@ app.post('/api/auth/register', (req, res) => {
       role: chosenRole,
       isGuest: false,
       adminUnlocked: false,
+      avatarUrl: null,
       coinBalance: 0,
       locationOn: false,
       invisible: false,
@@ -1584,6 +1686,7 @@ app.post('/api/auth/login', (req, res) => {
       role: safeRole,
       isGuest: false,
       adminUnlocked: false,
+      avatarUrl: getUserAvatarUrl(user),
       coinBalance: Number(user.coinBalance || 0),
       locationOn: Boolean(user.locationOn),
       invisible: Boolean(user.invisible),
@@ -1716,6 +1819,7 @@ app.post('/api/auth/role', requireAuth, (req, res) => {
       role,
       isGuest: session.isGuest,
       adminUnlocked: session.adminUnlocked,
+      avatarUrl: getUserAvatarUrl(userRow),
       coinBalance: Number(userRow?.coinBalance || 0),
       locationOn: Boolean(userRow?.locationOn),
       invisible: Boolean(userRow?.invisible),
@@ -2005,10 +2109,12 @@ app.get('/api/bootstrap', (req, res) => {
   const session = getOptionalSession(req);
   const alertRows = alerts.slice(0, 30).map((a) => {
     const p = a.provider_id ? providers.get(a.provider_id) : undefined;
+    const provUid = p?.userId || a.provider_user_id || null;
     return {
       id: a.id,
       provider_id: a.provider_id || 0,
-      provider_user_id: a.provider_user_id || null,
+      provider_user_id: provUid,
+      provider_avatar_url: provUid ? getUserAvatarUrl(provUid) : null,
       alert_type: a.alert_type || 'activity',
       is_global: Boolean(a.is_global),
       message: a.message,
@@ -2059,6 +2165,8 @@ app.get('/api/bootstrap', (req, res) => {
         d: o.completedAt,
         p: p?.name || 'Provider',
         i: p?.initials || 'PA',
+        providerUserId: p?.userId || null,
+        avatarUrl: p?.userId ? getUserAvatarUrl(p.userId) : null,
         s: o.serviceName,
         f: o.price + o.tip,
         r: o.rating,
@@ -2077,6 +2185,8 @@ app.get('/api/bootstrap', (req, res) => {
         message: so.message,
         created_at: so.created_at,
         provider_id: so.provider_id,
+        provider_user_id: p?.userId || null,
+        provider_avatar_url: p?.userId ? getUserAvatarUrl(p.userId) : null,
         provider_name: p?.name || 'Provider',
         provider_initials: p?.initials || 'PA',
       };
@@ -2119,6 +2229,8 @@ app.get('/api/bootstrap', (req, res) => {
       );
       return {
         id: c.id,
+        userId: c.id,
+        avatarUrl: getUserAvatarUrl(c),
         name: c.username,
         initials: makeInitials(c.username),
         distanceM: dist,
@@ -2164,6 +2276,8 @@ app.get('/api/bootstrap', (req, res) => {
       if (p && !p.blacklisted && isProviderSubscribed(p)) {
         recentChatsMap.set(p.id, {
           providerId: p.id,
+          providerUserId: p.userId || null,
+          avatarUrl: p.userId ? getUserAvatarUrl(p.userId) : null,
           providerName: p.name,
           providerInitials: p.initials,
           lastSender: m.sender,
@@ -2183,6 +2297,7 @@ app.get('/api/bootstrap', (req, res) => {
         if (senderUser) {
           providerInboxMap.set(m.userId, {
             userId: senderUser.id,
+            avatarUrl: getUserAvatarUrl(senderUser),
             userName: senderUser.username,
             userInitials: makeInitials(senderUser.username),
             userRole: senderUser.role,
@@ -2208,6 +2323,7 @@ app.get('/api/bootstrap', (req, res) => {
       role: session.role,
       isGuest: session.isGuest,
       adminUnlocked: session.adminUnlocked,
+      avatarUrl: getUserAvatarUrl(userRow),
       coinBalance: Number(userRow?.coinBalance || 0),
       locationOn: userLocationOn,
       invisible: userInvisible,
@@ -2270,7 +2386,7 @@ app.post('/api/providers/:id/follow', requireAuth, (req, res) => {
     p.followersCount += 1;
     following = true;
     if (chatCooldownOk('follow', userId, providerId, 60000)) {
-      pushChat({ kind: 'follow', name: chatDisplayName(users.get(userId)), target: p.name });
+      pushChat({ kind: 'follow', userId, name: chatDisplayName(users.get(userId)), target: p.name });
     }
   }
 
@@ -2298,7 +2414,7 @@ app.post('/api/providers/:id/like', requireAuth, (req, res) => {
     p.likesCount += 1;
     liked = true;
     if (chatCooldownOk('like', userId, providerId, 60000)) {
-      pushChat({ kind: 'like', name: chatDisplayName(users.get(userId)), target: p.name });
+      pushChat({ kind: 'like', userId, name: chatDisplayName(users.get(userId)), target: p.name });
     }
   }
 
@@ -2495,6 +2611,7 @@ app.post('/api/providers/profile', (req, res) => {
   const {
     name,
     age,
+    weightKg,
     tribeOrRace,
     about,
     gender,
@@ -2502,6 +2619,7 @@ app.post('/api/providers/profile', (req, res) => {
     county,
     city,
     citiesEstates: rawCitiesEstates,
+    services,
     servicesText,
     serviceMode,
     incallPrice,
@@ -2569,6 +2687,18 @@ app.post('/api/providers/profile', (req, res) => {
     }
     parsedAge = nAge;
   }
+
+  let parsedWeightKg = null;
+  if (weightKg !== undefined && weightKg !== null && String(weightKg).trim() !== '') {
+    const nWeight = Number(weightKg);
+    const roundedWeight = Math.round(nWeight * 10) / 10;
+    if (!Number.isFinite(nWeight) || nWeight <= 0 || nWeight > 500 || roundedWeight <= 0) {
+      res.status(400).json({ error: 'Weight (KG) must be a positive number up to 500' });
+      return;
+    }
+    parsedWeightKg = roundedWeight;
+  }
+
   const cleanTribeOrRace = typeof tribeOrRace === 'string' ? tribeOrRace.trim().slice(0, 60) : '';
   const cleanAbout = typeof about === 'string' ? about.trim().slice(0, 500) : '';
   const cleanGender = typeof gender === 'string' && gender.trim() ? gender.trim() : 'Prefer not to say';
@@ -2578,12 +2708,6 @@ app.post('/api/providers/profile', (req, res) => {
       : 'Prefer not to say';
   const cleanCounty = typeof county === 'string' && county.trim() ? county.trim() : 'Nairobi';
   const { city: cleanCity, citiesEstates } = parseCitiesEstates(city, rawCitiesEstates);
-
-  const rawSvcs =
-    typeof servicesText === 'string'
-      ? servicesText.split(',').map((s) => s.trim()).filter(Boolean)
-      : [];
-  const cleanTrade = rawSvcs[0] || 'Services';
 
   const cleanMode = serviceMode === 'Incall' ? 'Incall' : serviceMode === 'Both' ? 'Both' : 'Outcall';
   const rawIncall = Math.round(Number(incallPrice) || 0);
@@ -2601,11 +2725,49 @@ app.post('/api/providers/profile', (req, res) => {
         : 500
       : null;
 
-  const basePrice = parsedOutcall || parsedIncall || 500;
-  const svcList =
-    rawSvcs.length > 0
-      ? rawSvcs.slice(0, 5).map((s, idx) => [s, basePrice + idx * 100])
-      : [['Standard service', basePrice]];
+  let cleanTrade = 'Services';
+  let svcList;
+  if (services !== undefined) {
+    if (!Array.isArray(services) || services.length < 1 || services.length > 10) {
+      res.status(400).json({ error: 'Add between 1 and 10 services with prices' });
+      return;
+    }
+    const seenNames = new Set();
+    const validatedSvcs = [];
+    for (const item of services) {
+      const sName = typeof item?.name === 'string' ? item.name.trim() : '';
+      if (!sName || sName.length > 40) {
+        res.status(400).json({ error: 'Each service name must be 1 to 40 characters' });
+        return;
+      }
+      const lower = sName.toLowerCase();
+      if (seenNames.has(lower)) {
+        res.status(400).json({ error: `Duplicate service name "${sName}" is not allowed` });
+        return;
+      }
+      seenNames.add(lower);
+      const rawPrice = Number(item?.price);
+      const roundedPrice = Math.round(rawPrice * 100) / 100;
+      if (!Number.isFinite(rawPrice) || rawPrice <= 0 || rawPrice > 1000000 || roundedPrice <= 0) {
+        res.status(400).json({ error: `Enter a valid price (1 to 1,000,000) for "${sName}"` });
+        return;
+      }
+      validatedSvcs.push([sName, roundedPrice]);
+    }
+    svcList = validatedSvcs;
+    cleanTrade = validatedSvcs[0][0];
+  } else {
+    const rawSvcs =
+      typeof servicesText === 'string'
+        ? servicesText.split(',').map((s) => s.trim()).filter(Boolean)
+        : [];
+    cleanTrade = rawSvcs[0] || 'Services';
+    const basePrice = parsedOutcall || parsedIncall || 500;
+    svcList =
+      rawSvcs.length > 0
+        ? rawSvcs.slice(0, 5).map((s, idx) => [s, basePrice + idx * 100])
+        : [['Standard service', basePrice]];
+  }
 
   const cleanShowUrl = normalizeExternalShowUrl(liveShowUrl);
   const cleanShowEnabled = Boolean(liveShowEnabled && cleanShowUrl);
@@ -2629,6 +2791,7 @@ app.post('/api/providers/profile', (req, res) => {
       initials,
       trade: cleanTrade,
       age: parsedAge,
+      weightKg: parsedWeightKg,
       tribeOrRace: cleanTribeOrRace,
       bio: cleanAbout,
       about: cleanAbout,
@@ -2666,6 +2829,7 @@ app.post('/api/providers/profile', (req, res) => {
       initials,
       trade: cleanTrade,
       age: parsedAge,
+      weightKg: parsedWeightKg,
       tribeOrRace: cleanTribeOrRace,
       distanceM,
       angle,
@@ -2787,6 +2951,7 @@ app.post('/api/providers/profile', (req, res) => {
             role: 'provider',
             isGuest: Boolean(userRow.isGuest),
             adminUnlocked: Boolean(session.adminUnlocked),
+            avatarUrl: getUserAvatarUrl(userRow),
             coinBalance: Number(userRow.coinBalance || 0),
             locationOn: Boolean(userRow.locationOn),
             invisible: Boolean(userRow.invisible),
@@ -3718,7 +3883,7 @@ app.post('/api/rewards', requireAuth, (req, res) => {
     );
   }
 
-  pushChat({ kind: 'gift', name: chatDisplayName(sender), target: targetProvider.name, amount: parsedCoins });
+  pushChat({ kind: 'gift', userId: sender.id, name: chatDisplayName(sender), target: targetProvider.name, amount: parsedCoins });
   broadcast('wallet:updated', { userId: sender.id, providerId: targetProvider.id });
   broadcast('provider:updated', serializeProvider(targetProvider));
 
@@ -3992,9 +4157,14 @@ function parseAgencyBody(body, partial) {
   }
   if (b.thumbnail !== undefined && b.thumbnail !== '') {
     const t = String(b.thumbnail);
-    // The browser already resized/compressed it to a small JPEG; the server enforces a hard size cap.
-    if (!/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(t) || t.length > 90000) {
+    const match = t.match(/^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/);
+    // The browser already resized/compressed it to a small JPEG; the server enforces a hard size cap + magic bytes.
+    if (!match || t.length > 90000) {
       return { error: 'Advert image must be a small JPEG, PNG or WebP thumbnail' };
+    }
+    const buf = Buffer.from(match[2], 'base64');
+    if (buf.length === 0 || !validateImageMagic(buf, match[1])) {
+      return { error: 'Advert image must be a valid JPEG, PNG or WebP file' };
     }
     out.thumbnail = t;
   } else if (!partial) {
