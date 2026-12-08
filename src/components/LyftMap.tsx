@@ -9,9 +9,12 @@ maplibregl.setWorkerUrl('/maplibre-gl-worker.mjs');
 export const OPENFREEMAP_STYLE_URL = 'https://tiles.openfreemap.org/styles/liberty';
 export const NAIROBI_CENTER = { lat: -1.2921, lng: 36.8219 };
 
+export type PinRoleCode = 'SP' | 'AG' | 'PU';
+
 export interface GlobalPin {
   key: string;
   kind: 'public' | 'provider';
+  role?: PinRoleCode;
   id: string | number;
   userId?: string | null;
   avatarUrl?: string | null;
@@ -25,6 +28,9 @@ export interface GlobalPin {
 
 export interface MapAgency {
   id: number;
+  userId?: string | null;
+  avatarUrl?: string | null;
+  role?: PinRoleCode;
   name: string;
   lat: number;
   lng: number;
@@ -36,6 +42,7 @@ export interface MapProvider {
   id: number;
   userId?: string | null;
   avatarUrl?: string | null;
+  role?: PinRoleCode;
   n: string;
   i: string;
   t: string;
@@ -55,6 +62,7 @@ export interface MapCustomer {
   id: string;
   userId?: string | null;
   avatarUrl?: string | null;
+  role?: PinRoleCode;
   name: string;
   initials: string;
   distanceM: number;
@@ -69,6 +77,7 @@ export interface MapCustomer {
 
 export interface MapRequest {
   id: string;
+  role?: PinRoleCode;
   n: string;
   i: string;
   s: string;
@@ -104,6 +113,7 @@ export interface NearbySocketUser {
 interface LyftMapProps {
   isSignedIn: boolean;
   activeRole: 'public' | 'provider' | 'admin';
+  selfRoleCode?: PinRoleCode;
   tab: 'home' | 'act' | 'al' | 'wal' | 'notif';
   stage: 'home' | 'profile' | 'order' | 'search' | 'arrive' | 'serve' | 'done';
   mode: 'outcall' | 'incall';
@@ -334,62 +344,62 @@ function StarBadgeReact({ count }: { count: number }) {
   );
 }
 
-function resolvePinAvatar(
-  userId: string | null | undefined,
-  rawUrl: string | null | undefined,
-  avatarVersions?: Record<string, number | null>
-): string | null {
-  if (userId && avatarVersions && userId in avatarVersions) {
-    const v = avatarVersions[userId];
-    return typeof v === 'number' ? `/api/avatars/${userId}?v=${v}` : null;
+const ROLE_FULL_NAME: Record<PinRoleCode, string> = {
+  SP: 'Service Provider',
+  AG: 'Agency',
+  PU: 'Public User',
+};
+
+function normalizeNearbyRole(role?: string): PinRoleCode {
+  if (role === 'AG') return 'AG';
+  if (role === 'SP' || role === 'provider' || role === 'driver') return 'SP';
+  return 'PU';
+}
+
+function roleForUnifiedPin(item: UnifiedPin): PinRoleCode {
+  if (item.kind === 'provider') return item.provider.role || 'SP';
+  if (item.kind === 'agency') return 'AG';
+  if (item.kind === 'customer' || item.kind === 'req') return 'PU';
+  if (item.kind === 'nearby') return normalizeNearbyRole(item.user.role);
+  return item.globalPin.role === 'AG'
+    ? 'AG'
+    : item.globalPin.role === 'SP' || item.globalPin.kind === 'provider'
+      ? 'SP'
+      : 'PU';
+}
+
+function singleClusterRole(leaves: UnifiedPin[]): PinRoleCode | null {
+  if (!leaves.length) return null;
+  const first = roleForUnifiedPin(leaves[0]);
+  for (let i = 1; i < leaves.length; i++) {
+    if (roleForUnifiedPin(leaves[i]) !== first) return null;
   }
-  return rawUrl || null;
+  return first;
 }
 
-function appendPinAvatarDom(parent: HTMLElement, src: string | null) {
-  if (!src) return;
-  const img = document.createElement('img');
-  img.src = src;
-  img.alt = '';
-  img.loading = 'lazy';
-  img.style.cssText =
-    'position:absolute;inset:0;width:100%;height:100%;object-fit:cover;border-radius:50%;display:block;';
-  img.onerror = () => {
-    img.remove();
-  };
-  parent.appendChild(img);
+function setPinRoleChipDom(parent: HTMLElement, role: PinRoleCode) {
+  parent.dataset.group = role;
+  const existing = parent.querySelector(':scope > .ml-role-chip');
+  if (existing) existing.remove();
+  const chip = document.createElement('span');
+  chip.className = `ml-role-chip ${role.toLowerCase()}`;
+  chip.setAttribute('aria-hidden', 'true');
+  chip.textContent = role;
+  parent.appendChild(chip);
 }
 
-function PinAvatarReact({ src }: { src: string | null }) {
-  const [failed, setFailed] = useState(false);
-
-  useEffect(() => {
-    setFailed(false);
-  }, [src]);
-
-  if (!src || failed) return null;
+function PinRoleChipReact({ role }: { role: PinRoleCode }) {
   return (
-    <img
-      src={src}
-      alt=""
-      loading="lazy"
-      onError={() => setFailed(true)}
-      style={{
-        position: 'absolute',
-        inset: 0,
-        width: '100%',
-        height: '100%',
-        objectFit: 'cover',
-        borderRadius: '50%',
-        display: 'block',
-      }}
-    />
+    <span className={`ml-role-chip ${role.toLowerCase()}`} aria-hidden="true">
+      {role}
+    </span>
   );
 }
 
 export function LyftMap({
   isSignedIn,
   activeRole,
+  selfRoleCode,
   tab,
   stage,
   mode,
@@ -400,7 +410,6 @@ export function LyftMap({
   providerSubscribed,
   providers,
   globalPins,
-  avatarVersions,
   onPickGlobalPin,
   onViewportChange,
   agencies,
@@ -938,6 +947,13 @@ export function LyftMap({
     setMapMoved(dist > 0.0004);
   }, [fallbackMode, fbCenter, fbZoom, fbSize, userLat, userLng]);
 
+  const ownRoleCode: PinRoleCode | null =
+    activeRole === 'public'
+      ? selfRoleCode || 'PU'
+      : activeRole === 'provider'
+        ? selfRoleCode || 'SP'
+        : null;
+
   // Own marker (blue/yellow/red) + 100 m geofence + auto-recenter when real GPS moves significantly
   useEffect(() => {
     const map = mapRef.current;
@@ -952,11 +968,21 @@ export function LyftMap({
       stage === 'search' ? ' searching' : ''
     }${activeRole === 'public' ? ' role-public' : activeRole === 'provider' ? ' role-provider' : ''}`;
     userElRef.current.title =
-      activeRole === 'public'
-        ? 'Public user pin (tap to view details)'
-        : activeRole === 'provider'
-          ? 'Service provider pin (tap to view summary)'
-          : '';
+      ownRoleCode === 'AG'
+        ? 'Agency pin (tap to view summary)'
+        : activeRole === 'public'
+          ? 'Public User pin (tap to view details)'
+          : activeRole === 'provider'
+            ? 'Service Provider pin (tap to view summary)'
+            : '';
+    if (ownRoleCode) {
+      userElRef.current.setAttribute('aria-label', `${ROLE_FULL_NAME[ownRoleCode]}: You`);
+      setPinRoleChipDom(userElRef.current, ownRoleCode);
+    } else {
+      delete userElRef.current.dataset.group;
+      userElRef.current.removeAttribute('aria-label');
+      userElRef.current.querySelector(':scope > .ml-role-chip')?.remove();
+    }
     userElRef.current.onclick =
       activeRole === 'public' && onPickSelfPublic
         ? (ev) => {
@@ -1002,6 +1028,7 @@ export function LyftMap({
     invisible,
     stage,
     activeRole,
+    ownRoleCode,
     onPickSelfPublic,
     onPickSelfProvider,
   ]);
@@ -1039,9 +1066,12 @@ export function LyftMap({
     const createIndividualEl = (item: UnifiedPin): HTMLElement => {
       if (item.kind === 'provider') {
         const p = item.provider;
+        const role = p.role || 'SP';
         const el = document.createElement('button');
         el.type = 'button';
         el.className = `ml-pin${item.selected ? ' sel' : ''}`;
+        el.title = `${ROLE_FULL_NAME[role]}: ${p.n}`;
+        el.setAttribute('aria-label', `${ROLE_FULL_NAME[role]}: ${p.n}`);
         el.onclick = (ev) => {
           ev.stopPropagation();
           triggerPinClick(item);
@@ -1049,7 +1079,6 @@ export function LyftMap({
         const txt = document.createElement('span');
         txt.textContent = p.i;
         el.appendChild(txt);
-        appendPinAvatarDom(el, resolvePinAvatar(p.userId, p.avatarUrl, avatarVersions));
         if (item.selected) {
           const etaTag = document.createElement('span');
           etaTag.className = 'ml-eta';
@@ -1060,6 +1089,7 @@ export function LyftMap({
         dot.className = `ml-dot${p.live && p.subscribed !== false ? ' live' : ''}`;
         el.appendChild(dot);
         appendStarBadgeDom(el, item.starCount);
+        setPinRoleChipDom(el, role);
         return el;
       }
 
@@ -1068,6 +1098,8 @@ export function LyftMap({
         const el = document.createElement('button');
         el.type = 'button';
         el.className = `ml-pin cust${item.selected ? ' sel' : ''}`;
+        el.title = `Public User: ${c.name}`;
+        el.setAttribute('aria-label', `Public User: ${c.name}`);
         el.onclick = (ev) => {
           ev.stopPropagation();
           triggerPinClick(item);
@@ -1075,37 +1107,38 @@ export function LyftMap({
         const txt = document.createElement('span');
         txt.textContent = c.initials;
         el.appendChild(txt);
-        appendPinAvatarDom(el, resolvePinAvatar(c.userId || c.id, c.avatarUrl, avatarVersions));
         appendStarBadgeDom(el, item.starCount);
+        setPinRoleChipDom(el, 'PU');
         return el;
       }
 
       if (item.kind === 'nearby') {
         const u = item.user;
-        const isPub = u.role === 'public' || u.role === 'rider';
+        const role = normalizeNearbyRole(u.role);
+        const isPub = role === 'PU';
         const el = document.createElement('button');
         el.type = 'button';
         el.className = `ml-nearby-pin${isPub ? ' public-pin' : ''}`;
         el.style.position = 'relative';
+        const labelName = u.name || ROLE_FULL_NAME[role];
         el.title =
           u.distanceM !== undefined
-            ? `${isPub ? 'Public user' : 'Service provider'} · ${u.distanceM} m away`
-            : isPub
-              ? 'Public user'
-              : 'Service provider';
+            ? `${ROLE_FULL_NAME[role]}: ${labelName} · ${u.distanceM} m away`
+            : `${ROLE_FULL_NAME[role]}: ${labelName}`;
+        el.setAttribute('aria-label', `${ROLE_FULL_NAME[role]}: ${labelName}`);
         el.onclick = (ev) => {
           ev.stopPropagation();
           triggerPinClick(item);
         };
-        appendPinAvatarDom(el, resolvePinAvatar(u.userId, u.avatarUrl, avatarVersions));
         appendStarBadgeDom(el, item.starCount);
+        setPinRoleChipDom(el, role);
         return el;
       }
 
       if (item.kind === 'agency') {
         const el = document.createElement('button');
         el.type = 'button';
-        el.title = item.label;
+        el.title = `Agency: ${item.label}`;
         el.setAttribute('aria-label', `Agency: ${item.label}`);
         el.style.cssText =
           'width:18px;height:18px;border-radius:50%;background:#2563EB;border:3px solid #fff;box-shadow:0 0 0 2px rgba(37,99,235,.45);padding:0;cursor:pointer;position:relative;';
@@ -1114,45 +1147,57 @@ export function LyftMap({
           triggerPinClick(item);
         };
         appendStarBadgeDom(el, item.starCount);
+        setPinRoleChipDom(el, 'AG');
         return el;
       }
 
       if (item.kind === 'global') {
         const pin = item.globalPin;
+        const role: PinRoleCode =
+          pin.role === 'AG'
+            ? 'AG'
+            : pin.role === 'SP' || pin.kind === 'provider'
+              ? 'SP'
+              : 'PU';
         const el = document.createElement('button');
         el.type = 'button';
-        el.title = `${pin.name}${pin.online ? '' : ' (offline)'}`;
-        el.setAttribute(
-          'aria-label',
-          `${pin.kind === 'provider' ? 'Service provider' : 'User'}: ${pin.name}`
-        );
-        const color = pin.kind === 'provider' ? '#FE2C55' : '#FFC107';
-        el.style.cssText = `width:13px;height:13px;border-radius:50%;background:${color};border:2px solid #fff;padding:0;cursor:pointer;opacity:${
-          pin.online ? 1 : 0.5
-        };position:relative;`;
+        el.className = `ml-global-pin ${role.toLowerCase()}`;
+        el.dataset.group = role;
+        el.title = `${ROLE_FULL_NAME[role]}: ${pin.name}${pin.online ? '' : ' (offline)'}`;
+        el.setAttribute('aria-label', `${ROLE_FULL_NAME[role]}: ${pin.name}`);
+        el.style.filter = pin.online ? 'none' : 'opacity(0.5)';
+        el.textContent = role;
         el.onclick = (ev) => {
           ev.stopPropagation();
           triggerPinClick(item);
         };
-        const uid = pin.userId ?? (pin.kind === 'public' ? String(pin.id) : null);
-        appendPinAvatarDom(el, resolvePinAvatar(uid, pin.avatarUrl, avatarVersions));
         appendStarBadgeDom(el, item.starCount);
         return el;
       }
 
       const el = document.createElement('div');
       el.className = 'ml-pin req';
-      el.textContent = item.req.i;
+      el.title = `Public User: ${item.req.n}`;
+      el.setAttribute('aria-label', `Public User: ${item.req.n}`);
+      const txt = document.createElement('span');
+      txt.textContent = item.req.i;
+      el.appendChild(txt);
+      setPinRoleChipDom(el, 'PU');
       return el;
     };
 
-    // 1. Cluster bubbles (count only — NO star totals)
+    // 1. Cluster bubbles (role label appended when all pins share one role)
     for (const cl of computedRender.clusters) {
+      const roleTag = singleClusterRole(cl.leaves);
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = `ml-cluster ${clusterTierClass(cl.count)}`;
-      btn.textContent = String(cl.count);
-      btn.setAttribute('aria-label', `${cl.count} pins in cluster`);
+      btn.className = `ml-cluster ${clusterTierClass(cl.count)}${roleTag ? ' has-role' : ''}`;
+      btn.textContent = roleTag ? `${cl.count} ${roleTag}` : String(cl.count);
+      if (roleTag) btn.dataset.group = roleTag;
+      btn.setAttribute(
+        'aria-label',
+        roleTag ? `${cl.count} ${ROLE_FULL_NAME[roleTag]} pins in cluster` : `${cl.count} pins in cluster`
+      );
       btn.title = cl.canZoomExpand ? `Zoom into ${cl.count} pins` : `Expand ${cl.count} co-located pins`;
       btn.onclick = (ev) => {
         ev.stopPropagation();
@@ -1233,7 +1278,7 @@ export function LyftMap({
       const src = map.getSource('spider-lines') as maplibregl.GeoJSONSource | undefined;
       src?.setData({ type: 'FeatureCollection', features: [] });
     }
-  }, [fallbackMode, computedRender, clusterIndex, spiderfy, triggerPinClick, avatarVersions]);
+  }, [fallbackMode, computedRender, clusterIndex, spiderfy, triggerPinClick]);
 
   // Moving arrival marker
   useEffect(() => {
@@ -1318,12 +1363,15 @@ export function LyftMap({
     const key = `${item.pinKey}${extraKey}`;
     if (item.kind === 'provider') {
       const p = item.provider;
-      const avSrc = resolvePinAvatar(p.userId, p.avatarUrl, avatarVersions);
+      const role = p.role || 'SP';
       return (
         <button
           key={key}
           type="button"
           className={`ml-pin${item.selected ? ' sel' : ''}`}
+          data-group={role}
+          title={`${ROLE_FULL_NAME[role]}: ${p.n}`}
+          aria-label={`${ROLE_FULL_NAME[role]}: ${p.n}`}
           onClick={(e) => {
             e.stopPropagation();
             triggerPinClick(item);
@@ -1336,21 +1384,23 @@ export function LyftMap({
           }}
         >
           <span>{p.i}</span>
-          <PinAvatarReact src={avSrc} />
           {item.selected && <span className="ml-eta">{item.etaMin} min</span>}
           <span className={`ml-dot${p.live && p.subscribed !== false ? ' live' : ''}`} />
           <StarBadgeReact count={item.starCount} />
+          <PinRoleChipReact role={role} />
         </button>
       );
     }
     if (item.kind === 'customer') {
       const c = item.customer;
-      const avSrc = resolvePinAvatar(c.userId || c.id, c.avatarUrl, avatarVersions);
       return (
         <button
           key={key}
           type="button"
           className={`ml-pin cust${item.selected ? ' sel' : ''}`}
+          data-group="PU"
+          title={`Public User: ${c.name}`}
+          aria-label={`Public User: ${c.name}`}
           onClick={(e) => {
             e.stopPropagation();
             triggerPinClick(item);
@@ -1363,27 +1413,28 @@ export function LyftMap({
           }}
         >
           <span>{c.initials}</span>
-          <PinAvatarReact src={avSrc} />
           <StarBadgeReact count={item.starCount} />
+          <PinRoleChipReact role="PU" />
         </button>
       );
     }
     if (item.kind === 'nearby') {
       const u = item.user;
-      const isPub = u.role === 'public' || u.role === 'rider';
-      const avSrc = resolvePinAvatar(u.userId, u.avatarUrl, avatarVersions);
+      const role = normalizeNearbyRole(u.role);
+      const isPub = role === 'PU';
+      const labelName = u.name || ROLE_FULL_NAME[role];
       return (
         <button
           key={key}
           type="button"
           className={`ml-nearby-pin${isPub ? ' public-pin' : ''}`}
+          data-group={role}
           title={
             u.distanceM !== undefined
-              ? `${isPub ? 'Public user' : 'Service provider'} · ${u.distanceM} m away`
-              : isPub
-                ? 'Public user'
-                : 'Service provider'
+              ? `${ROLE_FULL_NAME[role]}: ${labelName} · ${u.distanceM} m away`
+              : `${ROLE_FULL_NAME[role]}: ${labelName}`
           }
+          aria-label={`${ROLE_FULL_NAME[role]}: ${labelName}`}
           onClick={(e) => {
             e.stopPropagation();
             triggerPinClick(item);
@@ -1396,8 +1447,8 @@ export function LyftMap({
             zIndex: 3,
           }}
         >
-          <PinAvatarReact src={avSrc} />
           <StarBadgeReact count={item.starCount} />
+          <PinRoleChipReact role={role} />
         </button>
       );
     }
@@ -1406,7 +1457,8 @@ export function LyftMap({
         <button
           key={key}
           type="button"
-          title={item.label}
+          data-group="AG"
+          title={`Agency: ${item.label}`}
           aria-label={`Agency: ${item.label}`}
           onClick={(e) => {
             e.stopPropagation();
@@ -1429,20 +1481,26 @@ export function LyftMap({
           }}
         >
           <StarBadgeReact count={item.starCount} />
+          <PinRoleChipReact role="AG" />
         </button>
       );
     }
     if (item.kind === 'global') {
       const pin = item.globalPin;
-      const color = pin.kind === 'provider' ? '#FE2C55' : '#FFC107';
-      const uid = pin.userId ?? (pin.kind === 'public' ? String(pin.id) : null);
-      const avSrc = resolvePinAvatar(uid, pin.avatarUrl, avatarVersions);
+      const role: PinRoleCode =
+        pin.role === 'AG'
+          ? 'AG'
+          : pin.role === 'SP' || pin.kind === 'provider'
+            ? 'SP'
+            : 'PU';
       return (
         <button
           key={key}
           type="button"
-          title={`${pin.name}${pin.online ? '' : ' (offline)'}`}
-          aria-label={`${pin.kind === 'provider' ? 'Service provider' : 'User'}: ${pin.name}`}
+          className={`ml-global-pin ${role.toLowerCase()}`}
+          data-group={role}
+          title={`${ROLE_FULL_NAME[role]}: ${pin.name}${pin.online ? '' : ' (offline)'}`}
+          aria-label={`${ROLE_FULL_NAME[role]}: ${pin.name}`}
           onClick={(e) => {
             e.stopPropagation();
             triggerPinClick(item);
@@ -1452,18 +1510,11 @@ export function LyftMap({
             left: `${pos.x}px`,
             top: `${pos.y}px`,
             transform: 'translate(-50%, -50%)',
-            width: '13px',
-            height: '13px',
-            borderRadius: '50%',
-            background: color,
-            border: '2px solid #fff',
-            padding: 0,
-            cursor: 'pointer',
-            opacity: pin.online ? 1 : 0.5,
+            filter: pin.online ? 'none' : 'opacity(0.5)',
             zIndex: 2,
           }}
         >
-          <PinAvatarReact src={avSrc} />
+          <span>{role}</span>
           <StarBadgeReact count={item.starCount} />
         </button>
       );
@@ -1472,6 +1523,9 @@ export function LyftMap({
       <div
         key={key}
         className="ml-pin req"
+        data-group="PU"
+        title={`Public User: ${item.req.n}`}
+        aria-label={`Public User: ${item.req.n}`}
         style={{
           position: 'absolute',
           left: `${pos.x}px`,
@@ -1479,7 +1533,8 @@ export function LyftMap({
           transform: 'translate(-50%, -50%)',
         }}
       >
-        {item.req.i}
+        <span>{item.req.i}</span>
+        <PinRoleChipReact role="PU" />
       </div>
     );
   };
@@ -1612,12 +1667,16 @@ export function LyftMap({
                     ? ' role-provider'
                     : ''
               }`}
+              data-group={ownRoleCode ?? undefined}
+              aria-label={ownRoleCode ? `${ROLE_FULL_NAME[ownRoleCode]}: You` : undefined}
               title={
-                activeRole === 'public'
-                  ? 'Public user pin (tap to view details)'
-                  : activeRole === 'provider'
-                    ? 'Service provider pin (tap to view summary)'
-                    : ''
+                ownRoleCode === 'AG'
+                  ? 'Agency pin (tap to view summary)'
+                  : activeRole === 'public'
+                    ? 'Public User pin (tap to view details)'
+                    : activeRole === 'provider'
+                      ? 'Service Provider pin (tap to view summary)'
+                      : ''
               }
               onClick={
                 activeRole === 'public' && onPickSelfPublic
@@ -1626,18 +1685,26 @@ export function LyftMap({
                     ? () => onPickSelfProvider()
                     : undefined
               }
-            />
+            >
+              {ownRoleCode && <PinRoleChipReact role={ownRoleCode} />}
+            </div>
           </div>
 
-          {/* Cluster bubbles (pin count only) */}
+          {/* Cluster bubbles */}
           {computedRender.clusters.map((cl) => {
             const pos = project(cl.lat, cl.lng);
+            const roleTag = singleClusterRole(cl.leaves);
             return (
               <button
                 key={cl.key}
                 type="button"
-                className={`ml-cluster ${clusterTierClass(cl.count)}`}
-                aria-label={`${cl.count} pins in cluster`}
+                className={`ml-cluster ${clusterTierClass(cl.count)}${roleTag ? ' has-role' : ''}`}
+                data-group={roleTag ?? undefined}
+                aria-label={
+                  roleTag
+                    ? `${cl.count} ${ROLE_FULL_NAME[roleTag]} pins in cluster`
+                    : `${cl.count} pins in cluster`
+                }
                 title={
                   cl.canZoomExpand
                     ? `Zoom into ${cl.count} pins`
@@ -1667,7 +1734,7 @@ export function LyftMap({
                   transform: 'translate(-50%, -50%)',
                 }}
               >
-                {cl.count}
+                {roleTag ? `${cl.count} ${roleTag}` : cl.count}
               </button>
             );
           })}

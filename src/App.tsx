@@ -7,6 +7,7 @@ import {
   type MapCustomer,
   NAIROBI_CENTER,
   type NearbySocketUser,
+  type PinRoleCode,
 } from './components/LyftMap';
 import { LiveChat, type ChatItem } from './LiveChat';
 import {
@@ -16,6 +17,7 @@ import {
   AgencyList,
   AgencyOwnerPanel,
   AgencyProfileModal,
+  ProfilePhotoSection,
   type AgencyAdminItem,
   type AgencyAuditItem,
   type AgencyDetails,
@@ -43,6 +45,7 @@ interface PhotoItem {
 
 interface Provider {
   kind?: string;
+  role?: PinRoleCode;
   subCost?: number;
   agency?: AgencyDetails;
   id: number;
@@ -202,6 +205,7 @@ interface ActivityItem {
 
 interface PendingRequest {
   id: string;
+  role?: PinRoleCode;
   n: string;
   i: string;
   s: string;
@@ -400,39 +404,6 @@ function compressImageToDataUrl(file: File): Promise<string> {
         }
         ctx.drawImage(img, 0, 0, w, h);
         resolve(canvas.toDataURL('image/jpeg', 0.78));
-      };
-      img.src = String(reader.result);
-    };
-    reader.readAsDataURL(file);
-  });
-}
-
-function resizeAvatarToDataUrl(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
-      reject(new Error('Please select a JPEG, PNG, or WebP image'));
-      return;
-    }
-    const reader = new FileReader();
-    reader.onerror = () => reject(new Error('Could not read image file'));
-    reader.onload = () => {
-      const img = new Image();
-      img.onerror = () => reject(new Error('Invalid or corrupted image file'));
-      img.onload = () => {
-        const maxSide = 256;
-        const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
-        const w = Math.max(1, Math.round(img.width * scale));
-        const h = Math.max(1, Math.round(img.height * scale));
-        const canvas = document.createElement('canvas');
-        canvas.width = w;
-        canvas.height = h;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) {
-          reject(new Error('Canvas unavailable'));
-          return;
-        }
-        ctx.drawImage(img, 0, 0, w, h);
-        resolve(canvas.toDataURL('image/jpeg', 0.8));
       };
       img.src = String(reader.result);
     };
@@ -685,10 +656,8 @@ export default function App() {
   const [liveShowUrl, setLiveShowUrl] = useState('');
   const [setupPhotos, setSetupPhotos] = useState<{ dataUrl: string; caption: string }[]>([]);
 
-  // Optional profile photo & live avatar version sync
+  // Live avatar version sync across sessions
   const [avatarVersions, setAvatarVersions] = useState<Record<string, number | null>>({});
-  const [avatarPreviewDataUrl, setAvatarPreviewDataUrl] = useState<string | null>(null);
-  const [avatarBusy, setAvatarBusy] = useState(false);
 
   // Provider live badge & estate quick-editor state
   const [editVipBadge, setEditVipBadge] = useState(false);
@@ -737,7 +706,6 @@ export default function App() {
   const modalChatInputRef = useRef<HTMLInputElement | null>(null);
   const photoInputRef = useRef<HTMLInputElement | null>(null);
   const setupPhotoInputRef = useRef<HTMLInputElement | null>(null);
-  const avatarFileInputRef = useRef<HTMLInputElement | null>(null);
   const socketRef = useRef<Socket | null>(null);
   const stageRef = useRef<PublicStage>(stage);
   const userRef = useRef<UserSession | null>(user);
@@ -961,12 +929,12 @@ export default function App() {
           setLiveChatItems((prev) => mergeLiveChatItem(prev, item));
           return;
         }
-        if (msg.type === 'livechat:updated') {
+        if (msg.type === 'livechat:update' || msg.type === 'livechat:updated') {
           const item = msg.data as ChatItem;
           setLiveChatItems((prev) => mergeLiveChatItem(prev, item));
           return;
         }
-        if (msg.type === 'livechat:deleted') {
+        if (msg.type === 'livechat:delete' || msg.type === 'livechat:deleted') {
           const payload = msg.data as { id?: number };
           if (typeof payload?.id === 'number') {
             setLiveChatItems((prev) => prev.filter((x) => x.id !== payload.id));
@@ -991,8 +959,14 @@ export default function App() {
             setMyProviderProfile((prev) =>
               prev && prev.userId === uid ? { ...prev, avatarUrl: nextUrl } : prev
             );
+            setPinModalFallbackProvider((prev) =>
+              prev && prev.userId === uid ? { ...prev, avatarUrl: nextUrl } : prev
+            );
             setNearbyCustomers((prev) =>
               prev.map((c) => (c.id === uid || c.userId === uid ? { ...c, avatarUrl: nextUrl } : c))
+            );
+            setPinModalCustomer((prev) =>
+              prev && (prev.id === uid || prev.userId === uid) ? { ...prev, avatarUrl: nextUrl } : prev
             );
             setGlobalPins((prev) =>
               prev.map((gp) => (gp.userId === uid ? { ...gp, avatarUrl: nextUrl } : gp))
@@ -1002,6 +976,9 @@ export default function App() {
             );
             setAgencies((prev) =>
               prev.map((ag) => (ag.userId === uid ? { ...ag, avatarUrl: nextUrl } : ag))
+            );
+            setAgencyProfileFallback((prev) =>
+              prev && prev.userId === uid ? { ...prev, avatarUrl: nextUrl } : prev
             );
           }
           return;
@@ -1244,23 +1221,27 @@ export default function App() {
     [providers, pinModalProviderId, myProviderProfile, pinModalFallbackProvider]
   );
 
-  const activeAgencyView = useMemo(
-    () =>
+  const activeAgencyView = useMemo(() => {
+    const raw =
       agencyViewId !== null
         ? agencies.find((a) => a.id === agencyViewId) ||
           (agencyProfileFallback?.id === agencyViewId ? agencyProfileFallback : null)
-        : null,
-    [agencies, agencyViewId, agencyProfileFallback]
-  );
+        : null;
+    return raw
+      ? { ...raw, avatarUrl: resolveAvatarUrl(raw.avatarUrl, raw.userId, avatarVersions) }
+      : null;
+  }, [agencies, agencyViewId, agencyProfileFallback, avatarVersions]);
 
-  const activeAgencyProfile = useMemo(
-    () =>
+  const activeAgencyProfile = useMemo(() => {
+    const raw =
       agencyProfileId !== null
         ? agencies.find((a) => a.id === agencyProfileId) ||
           (agencyProfileFallback?.id === agencyProfileId ? agencyProfileFallback : null)
-        : null,
-    [agencies, agencyProfileId, agencyProfileFallback]
-  );
+        : null;
+    return raw
+      ? { ...raw, avatarUrl: resolveAvatarUrl(raw.avatarUrl, raw.userId, avatarVersions) }
+      : null;
+  }, [agencies, agencyProfileId, agencyProfileFallback, avatarVersions]);
 
   // When a service provider's subscription is expired, force tab to Wallet or Notifications
   const providerExpired =
@@ -1498,7 +1479,6 @@ export default function App() {
       setPn(data.user.name);
       setTab('home');
       setEditingProviderProfile(false);
-      setAvatarPreviewDataUrl(null);
       setPublicSettingsOpen(true);
       setPinModalProviderId(null);
       setPinModalFallbackProvider(null);
@@ -1527,7 +1507,6 @@ export default function App() {
     setMyProviderProfile(null);
     setSelectedCustomer(null);
     setEditingProviderProfile(false);
-    setAvatarPreviewDataUrl(null);
     setProviderWeight('');
     setServicesList([{ name: '', price: '' }]);
     setPublicSettingsOpen(true);
@@ -1590,67 +1569,28 @@ export default function App() {
     setEditingProviderProfile(true);
   };
 
-  const handleSelectAvatarFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
-    try {
-      const dataUrl = await resizeAvatarToDataUrl(file);
-      setAvatarPreviewDataUrl(dataUrl);
-    } catch (err) {
-      toast(err instanceof Error ? err.message : 'Could not load profile photo');
-    }
-  };
-
-  const handleSaveAvatarPhoto = async () => {
-    if (!avatarPreviewDataUrl || avatarBusy) return;
-    setAvatarBusy(true);
-    try {
-      const res = await apiFetch<{ avatarVersion: number; avatarUrl: string }>('/api/profile/photo', {
-        method: 'POST',
-        body: JSON.stringify({ imageData: avatarPreviewDataUrl }),
-      });
+  const handleAvatarSaved = useCallback(
+    async (res: { avatarVersion: number; avatarUrl: string }) => {
       if (user) {
         setAvatarVersions((prev) => ({ ...prev, [user.id]: res.avatarVersion }));
         setUser((prev) => (prev ? { ...prev, avatarUrl: res.avatarUrl } : prev));
       }
-      setAvatarPreviewDataUrl(null);
       await refreshBootstrap();
-      toast('Profile photo saved');
-    } catch (err) {
-      toast(err instanceof Error ? err.message : 'Could not save profile photo');
-    } finally {
-      setAvatarBusy(false);
-    }
-  };
+    },
+    [user, refreshBootstrap]
+  );
 
-  const handleRemoveAvatarPhoto = async () => {
-    if (avatarBusy) return;
-    if (avatarPreviewDataUrl && !resolveAvatarUrl(user?.avatarUrl, user?.id, avatarVersions)) {
-      setAvatarPreviewDataUrl(null);
-      return;
+  const handleAvatarDeleted = useCallback(async () => {
+    if (user) {
+      setAvatarVersions((prev) => ({ ...prev, [user.id]: null }));
+      setUser((prev) => (prev ? { ...prev, avatarUrl: null } : prev));
     }
-    setAvatarBusy(true);
-    try {
-      await apiFetch('/api/profile/photo', { method: 'DELETE' });
-      if (user) {
-        setAvatarVersions((prev) => ({ ...prev, [user.id]: null }));
-        setUser((prev) => (prev ? { ...prev, avatarUrl: null } : prev));
-      }
-      setAvatarPreviewDataUrl(null);
-      await refreshBootstrap();
-      toast('Profile photo removed');
-    } catch (err) {
-      toast(err instanceof Error ? err.message : 'Could not remove profile photo');
-    } finally {
-      setAvatarBusy(false);
-    }
-  };
+    await refreshBootstrap();
+  }, [user, refreshBootstrap]);
 
   const renderProfilePhotoSection = () => {
     if (!user) return null;
     const savedAvatar = resolveAvatarUrl(user.avatarUrl, user.id, avatarVersions);
-    const displayAvatar = avatarPreviewDataUrl || savedAvatar;
     const myInitials =
       user.name
         .split(/\s+/)
@@ -1659,58 +1599,15 @@ export default function App() {
         .map((w) => w[0]?.toUpperCase() || '')
         .join('') || 'U';
     return (
-      <div className="form-section" style={{ marginTop: '10px', marginBottom: '10px' }}>
-        <div className="form-section-title">Profile photo (optional)</div>
-        {user.isGuest ? (
-          <div className="mut">Register an account to upload a profile photo.</div>
-        ) : (
-          <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
-            <UserAvatar
-              url={displayAvatar}
-              initials={myInitials}
-              style={{ width: '52px', height: '52px', fontSize: '16px' }}
-            />
-            <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', flex: 1 }}>
-              <input
-                ref={avatarFileInputRef}
-                type="file"
-                accept="image/jpeg,image/png,image/webp"
-                style={{ display: 'none' }}
-                onChange={handleSelectAvatarFile}
-              />
-              <button
-                type="button"
-                className="chip"
-                disabled={avatarBusy}
-                onClick={() => avatarFileInputRef.current?.click()}
-              >
-                {savedAvatar || avatarPreviewDataUrl ? 'Change photo' : 'Upload photo'}
-              </button>
-              {avatarPreviewDataUrl && (
-                <button
-                  type="button"
-                  className="chip on"
-                  disabled={avatarBusy}
-                  onClick={handleSaveAvatarPhoto}
-                >
-                  {avatarBusy ? 'Saving…' : 'Save'}
-                </button>
-              )}
-              {(savedAvatar || avatarPreviewDataUrl) && (
-                <button
-                  type="button"
-                  className="chip"
-                  disabled={avatarBusy}
-                  style={{ color: 'var(--warn)', borderColor: 'rgba(254, 44, 85, 0.35)' }}
-                  onClick={handleRemoveAvatarPhoto}
-                >
-                  Remove
-                </button>
-              )}
-            </div>
-          </div>
-        )}
-      </div>
+      <ProfilePhotoSection
+        isGuest={user.isGuest}
+        avatarUrl={savedAvatar}
+        initials={myInitials}
+        apiFetch={apiFetch}
+        toast={toast}
+        onSaved={handleAvatarSaved}
+        onDeleted={handleAvatarDeleted}
+      />
     );
   };
 
@@ -1812,7 +1709,6 @@ export default function App() {
       setToken(res.token);
       setUser(res.user);
       setEditingProviderProfile(false);
-      setAvatarPreviewDataUrl(null);
       resetOrderFlow();
       setTab('home');
       await refreshBootstrap(res.token);
@@ -2957,12 +2853,21 @@ export default function App() {
             ? 'Someone'
             : String(currentUser.name || 'Someone').slice(0, 40);
 
+      const optimisticRole: PinRoleCode =
+        currentUser?.role === 'public'
+          ? 'PU'
+          : myProviderProfile?.kind === 'agency'
+            ? 'AG'
+            : currentUser?.role === 'provider'
+              ? 'SP'
+              : 'PU';
       const optimisticItem: ChatItem = {
         id: -(Date.now() * 1000 + (seq % 1000)),
         clientId,
         at: Date.now(),
         kind: isQuestion ? 'question' : 'comment',
         userId: currentUser?.id,
+        role: optimisticRole,
         avatarUrl: currentUser?.avatarUrl ?? null,
         name: optimisticName,
         text: cleanText,
@@ -2986,7 +2891,7 @@ export default function App() {
         throw err;
       }
     },
-    [apiFetch, toast]
+    [apiFetch, toast, myProviderProfile?.kind]
   );
 
   const editLiveChat = useCallback(
@@ -3008,7 +2913,7 @@ export default function App() {
       );
       try {
         const res = await apiFetch<{ ok: boolean; item?: ChatItem }>(
-          `/api/livechat/comment/${id}`,
+          `/api/livechat/${id}`,
           {
             method: 'PATCH',
             body: JSON.stringify({ text: cleanText, question: isQuestion }),
@@ -3037,7 +2942,7 @@ export default function App() {
         return prev.filter((x) => x.id !== id);
       });
       try {
-        await apiFetch(`/api/livechat/comment/${id}`, { method: 'DELETE' });
+        await apiFetch(`/api/livechat/${id}`, { method: 'DELETE' });
       } catch (err) {
         if (removed) {
           const restore = removed;
@@ -3172,12 +3077,17 @@ export default function App() {
       <AgencyOwnerPanel
         agency={myProviderProfile.agency}
         name={myProviderProfile.n}
+        avatarUrl={resolveAvatarUrl(user?.avatarUrl, user?.id, avatarVersions)}
+        isGuest={user?.isGuest}
         starCount={myProviderProfile.starCount ?? 0}
         balance={providerDash.balance ?? 0}
         subscribed={providerDash.subscribed}
         daysLeft={providerDash.daysLeft ?? 0}
         subCost={subCost}
         apiFetch={apiFetch}
+        toast={toast}
+        onPhotoSaved={handleAvatarSaved}
+        onPhotoDeleted={handleAvatarDeleted}
         historyKey={`${providerDash.balance}-${providerDash.subscribed}-${providerDash.posted}-${myDeposits.map((d) => d.status).join('')}`}
         inbox={providerInbox}
         onReplyChat={(t) =>
@@ -3198,6 +3108,8 @@ export default function App() {
   const providerFirstName = ((myProviderProfile && myProviderProfile.n) || (user && user.name) || 'Friend')
     .split(' ')[0]
     .toUpperCase();
+  const selfRoleCode: PinRoleCode =
+    activeRole === 'public' ? 'PU' : isAgencyOwner ? 'AG' : 'SP';
 
   return (
     <div id="app">
@@ -3205,6 +3117,7 @@ export default function App() {
         <LyftMap
           isSignedIn={Boolean(user)}
           activeRole={activeRole}
+          selfRoleCode={selfRoleCode}
           tab={tab}
           stage={stage}
           mode={mode}
@@ -3216,15 +3129,23 @@ export default function App() {
           providers={providers}
           globalPins={globalPins}
           onViewportChange={handleViewportChange}
-          onPickGlobalPin={(pin) =>
+          onPickGlobalPin={(pin) => {
+            const code: PinRoleCode =
+              pin.role === 'AG'
+                ? 'AG'
+                : pin.role === 'SP' || pin.kind === 'provider'
+                  ? 'SP'
+                  : 'PU';
+            const roleLabel =
+              code === 'AG'
+                ? 'Agency'
+                : code === 'SP'
+                  ? `Service Provider${pin.trade ? ` (${pin.trade})` : ''}`
+                  : 'Public User';
             toast(
-              `${pin.name} · ${
-                pin.kind === 'provider'
-                  ? `Service provider${pin.trade ? ` (${pin.trade})` : ''}`
-                  : 'User'
-              }${pin.starCount ? ` · ★ ${formatStarCount(pin.starCount)}` : ''}${pin.online ? '' : ' · offline'}`
-            )
-          }
+              `[${code}] ${pin.name} · ${roleLabel}${pin.starCount ? ` · ★ ${formatStarCount(pin.starCount)}` : ''}${pin.online ? '' : ' · offline'}`
+            );
+          }}
           agencies={agencies}
           onPickAgency={(id) => {
             setPinModalProviderId(null);
@@ -3269,6 +3190,7 @@ export default function App() {
             setPinModalCustomer({
               id: user.id,
               userId: user.id,
+              role: 'PU',
               avatarUrl: resolveAvatarUrl(user.avatarUrl, user.id, avatarVersions),
               name: user.name,
               initials,
@@ -3298,7 +3220,7 @@ export default function App() {
             }
           }}
           onPickNearbyDot={(dotUser) => {
-            const isPub = dotUser.role === 'public' || dotUser.role === 'rider';
+            const isPub = dotUser.role === 'PU' || dotUser.role === 'public' || dotUser.role === 'rider';
             if (isPub) {
               const matched = nearbyCustomers.find((c) => c.id === dotUser.userId);
               if (matched) {
@@ -4408,7 +4330,12 @@ export default function App() {
                           initials={p.i}
                         />
                         <div className="grow">
-                          <b>{p.n}</b>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                            <span className={`pop-role-chip ${p.kind === 'agency' ? 'ag' : 'sp'}`}>
+                              {p.kind === 'agency' ? 'AG' : 'SP'}
+                            </span>
+                            <b>{p.n}</b>
+                          </div>
                           <div className="mut tabular">
                             {p.t} · {p.d} m away · {p.photoCount} photos
                           </div>
@@ -4434,11 +4361,13 @@ export default function App() {
                       </button>
                     );
                   })}
-                  {filteredAgencies.map((a) => (
+                  {filteredAgencies.map((a) => {
+                    const agPhoto = resolveAvatarUrl(a.avatarUrl, a.userId, avatarVersions) || a.thumbnail;
+                    return (
                     <button key={`ag-${a.id}`} className="row" onClick={() => setAgencyProfileId(a.id)}>
-                      {a.thumbnail ? (
+                      {agPhoto ? (
                         <img
-                          src={a.thumbnail}
+                          src={agPhoto}
                           alt={a.name}
                           loading="lazy"
                           style={{ width: '42px', height: '42px', objectFit: 'cover', borderRadius: '50%', flexShrink: 0, border: '1px solid rgba(255,255,255,0.1)' }}
@@ -4450,6 +4379,7 @@ export default function App() {
                       )}
                       <div className="grow">
                         <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                          <span className="pop-role-chip ag">AG</span>
                           <b>{a.name}</b>
                           <span
                             className="badge-tag"
@@ -4474,7 +4404,8 @@ export default function App() {
                         <div className="mut">Profile ›</div>
                       </div>
                     </button>
-                  ))}
+                    );
+                  })}
                   {filteredProviders.length === 0 && filteredAgencies.length === 0 && (
                     <div className="mut" style={{ padding: '12px 2px', textAlign: 'center' }}>
                       No one matches. Try another service.
@@ -4610,7 +4541,10 @@ export default function App() {
                   initials={currentProvider.i}
                   className="av big"
                 />
-                <h1>{currentProvider.n}</h1>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                  <span className="pop-role-chip sp">SP</span>
+                  <h1 style={{ margin: 0 }}>{currentProvider.n}</h1>
+                </div>
                 <div style={{ display: 'flex', justifyContent: 'center', margin: '6px 0' }}>
                   <StarButton
                     count={currentProvider.starCount ?? 0}
@@ -5396,12 +5330,7 @@ export default function App() {
           </>
         )}
 
-        {user && tab === 'home' && !editingProviderProfile && agencyOwnerPanel && (
-          <>
-            {agencyOwnerPanel}
-            {renderProfilePhotoSection()}
-          </>
-        )}
+        {user && tab === 'home' && !editingProviderProfile && agencyOwnerPanel && agencyOwnerPanel}
 
         {user &&
           activeRole === 'provider' &&
@@ -5423,7 +5352,10 @@ export default function App() {
                     initials={selectedCustomer.initials}
                   />
                   <div style={{ minWidth: 0 }}>
-                    <b>{selectedCustomer.name}</b>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                      <span className="pop-role-chip pu">PU</span>
+                      <b>{selectedCustomer.name}</b>
+                    </div>
                     <div className="tabular" style={{ fontSize: '12px', color: 'var(--ok)' }}>
                       {selectedCustomer.distanceM} m away
                     </div>
@@ -5784,7 +5716,10 @@ export default function App() {
                             initials={c.initials}
                           />
                           <div className="grow">
-                            <b>{c.name}</b>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                              <span className="pop-role-chip pu">PU</span>
+                              <b>{c.name}</b>
+                            </div>
                             <div className="mut tabular">
                               {c.distanceM} m away
                               {c.wantedService ? ` · Wants: ${c.wantedService}` : ''}
@@ -6777,7 +6712,10 @@ export default function App() {
 
       {agencyListOpen && (
         <AgencyList
-          agencies={agencies}
+          agencies={agencies.map((a) => ({
+            ...a,
+            avatarUrl: resolveAvatarUrl(a.avatarUrl, a.userId, avatarVersions),
+          }))}
           onClose={() => setAgencyListOpen(false)}
           onOpen={(id) => {
             setAgencyListOpen(false);
@@ -6865,11 +6803,18 @@ export default function App() {
           <div className="pop-modal">
             <div className="modal-head">
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <span className={`pop-role-chip ${pinModalProvider.kind === 'agency' ? 'ag' : 'sp'}`}>
+                  {pinModalProvider.kind === 'agency' ? 'AG' : 'SP'}
+                </span>
                 <span
                   className="badge-tag"
-                  style={{ background: '#FE2C55', color: '#FFFFFF', border: '1px solid rgba(255,255,255,0.35)' }}
+                  style={{
+                    background: pinModalProvider.kind === 'agency' ? '#2563EB' : '#FE2C55',
+                    color: '#FFFFFF',
+                    border: '1px solid rgba(255,255,255,0.35)',
+                  }}
                 >
-                  ● Service Provider
+                  {pinModalProvider.kind === 'agency' ? '● Agency' : '● Service Provider'}
                 </span>
                 {pinModalProvider.id > 0 && (
                   <StarButton
@@ -6898,10 +6843,15 @@ export default function App() {
               <UserAvatar
                 url={resolveAvatarUrl(pinModalProvider.avatarUrl, pinModalProvider.userId, avatarVersions)}
                 initials={pinModalProvider.i}
-                style={{ background: '#FE2C55', color: '#FFFFFF' }}
+                style={{ background: pinModalProvider.kind === 'agency' ? '#2563EB' : '#FE2C55', color: '#FFFFFF' }}
               />
               <div className="grow">
-                <b style={{ fontSize: '17px' }}>{pinModalProvider.n}</b>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                  <span className={`pop-role-chip ${pinModalProvider.kind === 'agency' ? 'ag' : 'sp'}`}>
+                    {pinModalProvider.kind === 'agency' ? 'AG' : 'SP'}
+                  </span>
+                  <b style={{ fontSize: '17px' }}>{pinModalProvider.n}</b>
+                </div>
                 <div className="mut tabular">
                   {pinModalProvider.t} · {pinModalProvider.d} m away
                 </div>
@@ -7048,6 +6998,7 @@ export default function App() {
           <div className="pop-modal">
             <div className="modal-head">
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <span className="pop-role-chip pu">PU</span>
                 <span
                   className="badge-tag"
                   style={{ background: '#FACC15', color: '#010101', border: '1px solid rgba(255,255,255,0.45)' }}
@@ -7080,11 +7031,12 @@ export default function App() {
               );
               return (
                 <div style={{ display: 'flex', alignItems: 'center', gap: '10px', padding: '2px 0 6px' }}>
-                  {custAvatar && (
-                    <UserAvatar url={custAvatar} initials={pinModalCustomer.initials} />
-                  )}
+                  <UserAvatar url={custAvatar} initials={pinModalCustomer.initials} />
                   <div>
-                    <b style={{ fontSize: '18px' }}>{pinModalCustomer.name}</b>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                      <span className="pop-role-chip pu">PU</span>
+                      <b style={{ fontSize: '18px' }}>{pinModalCustomer.name}</b>
+                    </div>
                     <div className="mut tabular">
                       {pinModalCustomer.distanceM === 0
                         ? 'Your location on the map'

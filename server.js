@@ -600,11 +600,27 @@ function getUserAvatarUrl(userOrId) {
   return `/api/avatars/${u.id}?v=${u.avatarVersion}`;
 }
 
+function roleCodeForProvider(row) {
+  return row?.kind === 'agency' ? 'AG' : 'SP';
+}
+
+function roleCodeForUser(userId) {
+  if (!userId) return 'PU';
+  const u = users.get(userId);
+  const prov = findProviderByUserId(userId);
+  if (prov && (!u || u.role !== 'public')) {
+    return roleCodeForProvider(prov);
+  }
+  if (u && u.role === 'provider') return 'SP';
+  return 'PU';
+}
+
 function serializeAgencyPublic(row) {
   return {
     id: row.id,
     userId: row.userId || null,
     avatarUrl: row.userId ? getUserAvatarUrl(row.userId) : null,
+    role: 'AG',
     name: row.name,
     starCount: Number(row.starCount || 0),
     ...serializeAgencyDetails(row),
@@ -643,6 +659,7 @@ function serializeProvider(row, includePrivatePhone = false, distanceOverride, v
     id: row.id,
     userId: row.userId,
     avatarUrl: row.userId ? getUserAvatarUrl(row.userId) : null,
+    role: roleCodeForProvider(row),
     n: row.name,
     i: row.initials,
     t: row.trade,
@@ -1037,6 +1054,11 @@ function computeNearbyFor(lat, lng, _requesterRole, excludeSocketId) {
         : entry.userId
           ? users.get(entry.userId)
           : null;
+      const entryRoleCode = isRiderOrPublic(entry.role)
+        ? 'PU'
+        : targetRec?.kind === 'agency'
+          ? 'AG'
+          : 'SP';
       nearby.push({
         id,
         userId: entry.userId || null,
@@ -1047,7 +1069,7 @@ function computeNearbyFor(lat, lng, _requesterRole, excludeSocketId) {
         lat: entry.lat,
         lng: entry.lng,
         distanceM: Math.round(dist),
-        role: entry.role,
+        role: entryRoleCode,
         revealPhone: Boolean(entry.revealPhone),
         phone: entry.revealPhone && entry.phone ? entry.phone : null,
         wantedService: entry.wantedService || '',
@@ -1092,7 +1114,8 @@ function chatDisplayName(u) {
 function pushChat(item) {
   if (!LIVECHAT_KINDS.has(item.kind)) return null;
   const avatarUrl = item.avatarUrl !== undefined ? item.avatarUrl : item.userId ? getUserAvatarUrl(item.userId) : null;
-  const full = { id: nextChatId++, at: Date.now(), ...item, avatarUrl };
+  const role = item.role || roleCodeForUser(item.userId);
+  const full = { id: nextChatId++, at: Date.now(), ...item, role, avatarUrl };
   liveChat.push(full);
   if (liveChat.length > LIVECHAT_MAX) liveChat.shift();
   io.emit('event', { type: 'livechat:item', data: full });
@@ -1168,6 +1191,7 @@ function savePublicMapLocation(u, lat, lng) {
 app.get('/api/livechat', requireAuth, (_req, res) => {
   const items = liveChat.slice(-40).map((item) => ({
     ...item,
+    role: item.role || roleCodeForUser(item.userId),
     avatarUrl: item.userId ? getUserAvatarUrl(item.userId) : item.avatarUrl || null,
   }));
   res.json({ items });
@@ -1196,6 +1220,7 @@ app.post('/api/livechat/comment', requireAuth, (req, res) => {
   const item = pushChat({
     kind: req.body?.question ? 'question' : 'comment',
     userId: req.session.userId,
+    role: roleCodeForUser(req.session.userId),
     name: u ? (u.isGuest ? 'Guest' : chatDisplayName(u)) : 'Guest',
     text,
     ...(clientId ? { clientId } : {}),
@@ -1203,9 +1228,7 @@ app.post('/api/livechat/comment', requireAuth, (req, res) => {
   res.status(201).json({ ok: true, id: item?.id, item });
 });
 
-const LIVECHAT_EDIT_WINDOW_MS = 60_000;
-
-app.patch('/api/livechat/comment/:id', requireAuth, (req, res) => {
+function handleEditLiveChat(req, res) {
   const id = Number(req.params.id);
   if (!Number.isInteger(id) || id <= 0) {
     res.status(400).json({ error: 'Invalid message ID' });
@@ -1224,10 +1247,6 @@ app.patch('/api/livechat/comment/:id', requireAuth, (req, res) => {
     res.status(403).json({ error: 'You can only edit your own chat messages' });
     return;
   }
-  if (Date.now() - Number(item.at || 0) > LIVECHAT_EDIT_WINDOW_MS) {
-    res.status(403).json({ error: 'Edit window expired. Messages can only be edited within 1 minute.' });
-    return;
-  }
   const text = typeof req.body?.text === 'string' ? req.body.text.replace(/\s+/g, ' ').trim() : '';
   if (!text) {
     res.status(400).json({ error: 'Type a message' });
@@ -1237,6 +1256,11 @@ app.patch('/api/livechat/comment/:id', requireAuth, (req, res) => {
     res.status(400).json({ error: 'Message must be 100 characters or fewer' });
     return;
   }
+  const blocked = chatTextAllowed(req.session.userId, text);
+  if (blocked) {
+    res.status(429).json({ error: blocked });
+    return;
+  }
   item.text = text;
   if (typeof req.body?.question === 'boolean') {
     item.kind = req.body.question ? 'question' : 'comment';
@@ -1244,13 +1268,14 @@ app.patch('/api/livechat/comment/:id', requireAuth, (req, res) => {
   item.editedAt = Date.now();
   const payload = {
     ...item,
+    role: item.role || roleCodeForUser(item.userId),
     avatarUrl: item.userId ? getUserAvatarUrl(item.userId) : item.avatarUrl || null,
   };
-  io.emit('event', { type: 'livechat:updated', data: payload });
+  io.emit('event', { type: 'livechat:update', data: payload });
   res.json({ ok: true, item: payload });
-});
+}
 
-app.delete('/api/livechat/comment/:id', requireAuth, (req, res) => {
+function handleDeleteLiveChat(req, res) {
   const id = Number(req.params.id);
   if (!Number.isInteger(id) || id <= 0) {
     res.status(400).json({ error: 'Invalid message ID' });
@@ -1262,18 +1287,27 @@ app.delete('/api/livechat/comment/:id', requireAuth, (req, res) => {
     return;
   }
   const item = liveChat[idx];
-  if (item.kind !== 'comment' && item.kind !== 'question') {
-    res.status(403).json({ error: 'Only chat messages can be deleted' });
-    return;
-  }
-  if (!item.userId || item.userId !== req.session.userId) {
-    res.status(403).json({ error: 'You can only delete your own chat messages' });
-    return;
+  const isAdmin = Boolean(req.session?.adminUnlocked);
+  const isOwner = Boolean(item.userId && item.userId === req.session.userId);
+  if (!isAdmin) {
+    if (item.kind !== 'comment' && item.kind !== 'question') {
+      res.status(403).json({ error: 'Only chat messages can be deleted' });
+      return;
+    }
+    if (!isOwner) {
+      res.status(403).json({ error: 'You can only delete your own chat messages' });
+      return;
+    }
   }
   liveChat.splice(idx, 1);
-  io.emit('event', { type: 'livechat:deleted', data: { id: item.id, userId: item.userId } });
+  io.emit('event', { type: 'livechat:delete', data: { id: item.id, userId: item.userId } });
   res.json({ ok: true, id: item.id });
-});
+}
+
+app.patch('/api/livechat/:id', requireAuth, handleEditLiveChat);
+app.patch('/api/livechat/comment/:id', requireAuth, handleEditLiveChat);
+app.delete('/api/livechat/:id', requireAuth, handleDeleteLiveChat);
+app.delete('/api/livechat/comment/:id', requireAuth, handleDeleteLiveChat);
 
 app.get('/api/livechat/profile/:userId', requireAuth, (req, res) => {
   const targetUserId = String(req.params.userId || '').trim();
@@ -1319,6 +1353,7 @@ app.get('/api/livechat/profile/:userId', requireAuth, (req, res) => {
       customer: {
         id: targetUser.id,
         userId: targetUser.id,
+        role: 'PU',
         avatarUrl: getUserAvatarUrl(targetUser),
         name: 'Someone',
         initials: 'PU',
@@ -1350,6 +1385,7 @@ app.get('/api/livechat/profile/:userId', requireAuth, (req, res) => {
     customer: {
       id: targetUser.id,
       userId: targetUser.id,
+      role: 'PU',
       avatarUrl: getUserAvatarUrl(targetUser),
       name: targetUser.isGuest ? 'Guest' : targetUser.username || 'Public User',
       initials: makeInitials(targetUser.isGuest ? 'Guest' : targetUser.username || 'PU'),
@@ -1429,6 +1465,7 @@ app.get('/api/map/participants', requireAuth, (req, res) => {
     out.push({
       key: `u:${u.id}`,
       kind: 'public',
+      role: 'PU',
       id: u.id,
       userId: u.id,
       avatarUrl: getUserAvatarUrl(u),
@@ -1448,6 +1485,7 @@ app.get('/api/map/participants', requireAuth, (req, res) => {
     out.push({
       key: `p:${p.id}`,
       kind: 'provider',
+      role: 'SP',
       id: p.id,
       userId: p.userId || null,
       avatarUrl: p.userId ? getUserAvatarUrl(p.userId) : null,
@@ -2374,6 +2412,7 @@ app.get('/api/bootstrap', (req, res) => {
           .slice(0, 20)
           .map((o) => ({
             id: o.id,
+            role: 'PU',
             n: o.clientName,
             i: o.clientInitials,
             s: o.serviceName,
@@ -2400,6 +2439,7 @@ app.get('/api/bootstrap', (req, res) => {
       return {
         id: c.id,
         userId: c.id,
+        role: 'PU',
         avatarUrl: getUserAvatarUrl(c),
         name: c.username,
         initials: makeInitials(c.username),

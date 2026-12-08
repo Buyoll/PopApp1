@@ -2,6 +2,7 @@ import { Pencil, Trash2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 
 export type ChatKind = 'comment' | 'question' | 'gift' | 'like' | 'follow' | 'join';
+export type RoleCode = 'SP' | 'AG' | 'PU';
 
 export interface ChatItem {
   id: number;
@@ -10,6 +11,7 @@ export interface ChatItem {
   editedAt?: number;
   kind: ChatKind;
   userId?: string;
+  role?: RoleCode;
   avatarUrl?: string | null;
   name: string;
   text?: string;
@@ -17,9 +19,10 @@ export interface ChatItem {
   amount?: number;
 }
 
+type WinMode = 'normal' | 'minimized' | 'maximized';
+
 const MAX_RENDERED = 40;
 const MAX_CHARS = 100;
-const EDIT_WINDOW_MS = 60_000;
 
 const COMMENT_PALETTE: { bg: string; fg: string }[] = [
   { bg: 'rgba(190, 24, 60, 0.9)', fg: '#FFFFFF' },   // Crimson
@@ -41,6 +44,24 @@ function cardStyleFor(item: ChatItem): { bg: string; fg: string } {
     h = ((h << 5) - h + key.charCodeAt(i)) | 0;
   }
   return COMMENT_PALETTE[Math.abs(h) % COMMENT_PALETTE.length];
+}
+
+function normalizeRoleCode(role?: string): RoleCode {
+  if (role === 'AG') return 'AG';
+  if (role === 'SP') return 'SP';
+  return 'PU';
+}
+
+function RoleTag({ role }: { role?: string }) {
+  const code = normalizeRoleCode(role);
+  return (
+    <span
+      className={`pop-role-chip ${code.toLowerCase()}`}
+      style={{ marginRight: '4px', verticalAlign: 'middle' }}
+    >
+      {code}
+    </span>
+  );
 }
 
 function ChatAvatar({
@@ -107,6 +128,7 @@ function describe(item: ChatItem): { icon: string; body: React.ReactNode; accent
         icon: '',
         body: (
           <>
+            <RoleTag role={item.role} />
             <b>{item.name}</b> {item.text}
             {item.editedAt ? (
               <span style={{ fontSize: '9.5px', opacity: 0.72 }}> (edited)</span>
@@ -120,6 +142,7 @@ function describe(item: ChatItem): { icon: string; body: React.ReactNode; accent
         accent: '#25F4EE',
         body: (
           <>
+            <RoleTag role={item.role} />
             <b>{item.name}</b> {item.text}
             {item.editedAt ? (
               <span style={{ fontSize: '9.5px', opacity: 0.72 }}> (edited)</span>
@@ -133,6 +156,7 @@ function describe(item: ChatItem): { icon: string; body: React.ReactNode; accent
         accent: '#FFC107',
         body: (
           <>
+            <RoleTag role={item.role} />
             <b>{item.name}</b> sent {item.amount} Coins to {item.target}
           </>
         ),
@@ -142,6 +166,7 @@ function describe(item: ChatItem): { icon: string; body: React.ReactNode; accent
         icon: '❤️',
         body: (
           <>
+            <RoleTag role={item.role} />
             <b>{item.name}</b> liked {item.target}
           </>
         ),
@@ -151,6 +176,7 @@ function describe(item: ChatItem): { icon: string; body: React.ReactNode; accent
         icon: '➕',
         body: (
           <>
+            <RoleTag role={item.role} />
             <b>{item.name}</b> started following {item.target}
           </>
         ),
@@ -160,6 +186,7 @@ function describe(item: ChatItem): { icon: string; body: React.ReactNode; accent
         icon: '👋',
         body: (
           <>
+            <RoleTag role={item.role} />
             <b>{item.name}</b> just joined POPAPP
           </>
         ),
@@ -184,47 +211,60 @@ export function LiveChat({
   onOpenProfile?: (item: ChatItem) => void;
   avatarVersions?: Record<string, number | null>;
 }) {
-  const [open, setOpen] = useState(true);
+  const [winMode, setWinMode] = useState<WinMode>('normal');
+  const [unreadCount, setUnreadCount] = useState(0);
   const [text, setText] = useState('');
   const [question, setQuestion] = useState(false);
   const [hasNew, setHasNew] = useState(false);
+
   const [editingId, setEditingId] = useState<number | null>(null);
-  const [nowMs, setNowMs] = useState(() => Date.now());
+  const [editDraft, setEditDraft] = useState('');
+  const [editSaving, setEditSaving] = useState(false);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
+  const [deletingId, setDeletingId] = useState<number | null>(null);
+
   const listRef = useRef<HTMLDivElement | null>(null);
-  const inputRef = useRef<HTMLInputElement | null>(null);
+  const editInputRef = useRef<HTMLInputElement | null>(null);
   const atBottomRef = useRef(true);
   const lastTopKeyRef = useRef<string | null>(null);
+  const lastSeenMinKeyRef = useRef<string | null>(null);
   const lastSendRef = useRef<{ text: string; at: number }>({ text: '', at: 0 });
 
   const shown = items.slice(-MAX_RENDERED);
   const charCount = Array.from(text).length;
 
-  const hasEditableOwn =
-    open &&
-    Boolean(currentUserId) &&
-    shown.some(
-      (it) =>
-        it.userId === currentUserId &&
-        (it.kind === 'comment' || it.kind === 'question') &&
-        nowMs - it.at <= EDIT_WINDOW_MS
-    );
-
   useEffect(() => {
-    if (!hasEditableOwn) return;
-    const timer = window.setInterval(() => {
-      setNowMs(Date.now());
-    }, 1000);
-    return () => window.clearInterval(timer);
-  }, [hasEditableOwn]);
-
-  useEffect(() => {
-    if (editingId === null) return;
-    const target = items.find((x) => x.id === editingId);
-    if (!target || nowMs - target.at > EDIT_WINDOW_MS) {
+    if (editingId !== null && !items.some((x) => x.id === editingId)) {
       setEditingId(null);
-      setText('');
+      setEditDraft('');
     }
-  }, [items, editingId, nowMs]);
+    if (confirmDeleteId !== null && !items.some((x) => x.id === confirmDeleteId)) {
+      setConfirmDeleteId(null);
+    }
+  }, [items, editingId, confirmDeleteId]);
+
+  useEffect(() => {
+    const keys = shown.map((it) => it.clientId ?? String(it.id));
+    const latestKey = keys.length ? keys[keys.length - 1] : null;
+    if (winMode !== 'minimized') {
+      setUnreadCount(0);
+      lastSeenMinKeyRef.current = latestKey;
+      return;
+    }
+    if (!latestKey) return;
+    if (!lastSeenMinKeyRef.current) {
+      lastSeenMinKeyRef.current = latestKey;
+      return;
+    }
+    if (lastSeenMinKeyRef.current !== latestKey) {
+      const idx = keys.lastIndexOf(lastSeenMinKeyRef.current);
+      const added = idx >= 0 ? keys.length - 1 - idx : keys.length;
+      if (added > 0) {
+        setUnreadCount((c) => c + added);
+      }
+      lastSeenMinKeyRef.current = latestKey;
+    }
+  }, [shown, winMode]);
 
   useEffect(() => {
     const el = listRef.current;
@@ -233,14 +273,15 @@ export function LiveChat({
     const isNewItem = latestKey !== null && latestKey !== lastTopKeyRef.current;
     lastTopKeyRef.current = latestKey;
 
-    if (!el || !open) return;
+    if (!el || winMode === 'minimized') return;
+    if (editingId !== null) return;
     if (atBottomRef.current) {
       el.scrollTop = el.scrollHeight;
       setHasNew(false);
     } else if (isNewItem) {
       setHasNew(true);
     }
-  }, [shown, open]);
+  }, [shown, winMode, editingId]);
 
   const handleScroll = () => {
     const el = listRef.current;
@@ -262,29 +303,61 @@ export function LiveChat({
   };
 
   const startEdit = (it: ChatItem) => {
-    setNowMs(Date.now());
+    setConfirmDeleteId(null);
     setEditingId(it.id);
-    setText(it.text || '');
-    setQuestion(it.kind === 'question');
-    window.setTimeout(() => inputRef.current?.focus(), 0);
+    setEditDraft(it.text || '');
+    window.setTimeout(() => {
+      const inp = editInputRef.current;
+      if (inp) {
+        inp.focus();
+        const len = inp.value.length;
+        inp.setSelectionRange(len, len);
+      }
+    }, 0);
   };
 
   const cancelEdit = () => {
     setEditingId(null);
-    setText('');
+    setEditDraft('');
+  };
+
+  const saveEdit = async (it: ChatItem) => {
+    if (!onEdit || editSaving) return;
+    const normalizedDraft = editDraft.replace(/\s+/g, ' ').trim();
+    const normalizedOriginal = (it.text || '').replace(/\s+/g, ' ').trim();
+    if (
+      !normalizedDraft ||
+      Array.from(normalizedDraft).length > MAX_CHARS ||
+      normalizedDraft === normalizedOriginal
+    ) {
+      return;
+    }
+    setEditSaving(true);
+    try {
+      await onEdit(it.id, normalizedDraft, it.kind === 'question');
+      setEditingId(null);
+      setEditDraft('');
+    } catch {
+      /* toast handled by caller */
+    } finally {
+      setEditSaving(false);
+    }
+  };
+
+  const confirmDelete = async (id: number) => {
+    if (!onDelete || deletingId === id) return;
+    setDeletingId(id);
+    try {
+      await onDelete(id);
+      setConfirmDeleteId(null);
+    } finally {
+      setDeletingId(null);
+    }
   };
 
   const send = () => {
     const t = text.replace(/\s+/g, ' ').trim();
     if (!t || Array.from(t).length > MAX_CHARS) return;
-
-    if (editingId !== null && onEdit) {
-      const targetId = editingId;
-      setEditingId(null);
-      setText('');
-      void onEdit(targetId, t, question).catch(() => undefined);
-      return;
-    }
 
     const now = Date.now();
     if (lastSendRef.current.text === t && now - lastSendRef.current.at < 120) return;
@@ -295,6 +368,9 @@ export function LiveChat({
     void onSend(t, question).catch(() => undefined);
   };
 
+  const isMinimized = winMode === 'minimized';
+  const isMaximized = winMode === 'maximized';
+
   return (
     <div
       aria-label="Live chat"
@@ -302,12 +378,18 @@ export function LiveChat({
         position: 'absolute',
         left: '10px',
         bottom: '56px',
-        width: 'min(52%, 230px)',
+        width: isMaximized ? 'calc(100% - 62px)' : 'min(52%, 230px)',
+        maxHeight: isMinimized
+          ? '28px'
+          : isMaximized
+            ? 'min(70%, calc(100% - 110px))'
+            : '176px',
         zIndex: 6,
         pointerEvents: 'none',
         display: 'flex',
         flexDirection: 'column',
         gap: '4px',
+        transition: 'width 150ms ease, max-height 150ms ease',
       }}
     >
       <style>{`
@@ -316,8 +398,139 @@ export function LiveChat({
         .lc-scroll::-webkit-scrollbar-thumb{background:rgba(255,255,255,0.28);border-radius:999px}
         .lc-avatar-btn:hover{transform:scale(1.1);filter:brightness(1.08)}
         .lc-act-btn:hover{opacity:1 !important}
+        .lc-win-btn:hover{background:rgba(255,255,255,0.14) !important;color:#fff !important}
       `}</style>
-      {open && (
+
+      {/* Slim Word-style title bar */}
+      <div
+        role={isMinimized ? 'button' : undefined}
+        tabIndex={isMinimized ? 0 : undefined}
+        aria-label={isMinimized ? 'Restore live chat' : undefined}
+        onClick={() => {
+          if (isMinimized) {
+            setWinMode('normal');
+          }
+        }}
+        onKeyDown={(e) => {
+          if (isMinimized && (e.key === 'Enter' || e.key === ' ')) {
+            e.preventDefault();
+            setWinMode('normal');
+          }
+        }}
+        onDoubleClick={(e) => {
+          if ((e.target as HTMLElement).closest('button.lc-win-btn')) return;
+          setWinMode((m) => (m === 'maximized' ? 'normal' : 'maximized'));
+        }}
+        style={{
+          height: '28px',
+          minHeight: '28px',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: '4px',
+          padding: '0 2px 0 8px',
+          borderRadius: '10px',
+          border: '1px solid rgba(255,255,255,0.16)',
+          background: 'rgba(13,15,23,0.82)',
+          backdropFilter: 'blur(6px)',
+          color: '#FFFFFF',
+          pointerEvents: 'auto',
+          cursor: isMinimized ? 'pointer' : 'default',
+          userSelect: 'none',
+          flexShrink: 0,
+        }}
+      >
+        <span
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: '6px',
+            minWidth: 0,
+            fontSize: '11px',
+            fontWeight: 800,
+            letterSpacing: '0.02em',
+          }}
+        >
+          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            Live Chat
+          </span>
+          {isMinimized && unreadCount > 0 && (
+            <span
+              className="tabular"
+              aria-label={`${unreadCount} unread messages`}
+              style={{
+                background: '#FE2C55',
+                color: '#FFFFFF',
+                fontSize: '9.5px',
+                fontWeight: 800,
+                padding: '1px 5px',
+                borderRadius: '999px',
+                lineHeight: 1.2,
+              }}
+            >
+              {unreadCount > 99 ? '99+' : unreadCount}
+            </span>
+          )}
+        </span>
+        <span style={{ display: 'inline-flex', alignItems: 'center', flexShrink: 0 }}>
+          <button
+            type="button"
+            className="lc-win-btn"
+            aria-label="Minimize live chat"
+            title="Minimize"
+            onClick={(e) => {
+              e.stopPropagation();
+              setWinMode('minimized');
+            }}
+            style={{
+              minWidth: '28px',
+              minHeight: '28px',
+              border: 0,
+              borderRadius: '6px',
+              background: 'transparent',
+              color: 'rgba(255,255,255,0.84)',
+              fontSize: '13px',
+              fontWeight: 800,
+              lineHeight: 1,
+              cursor: 'pointer',
+              display: 'inline-grid',
+              placeItems: 'center',
+              padding: 0,
+            }}
+          >
+            —
+          </button>
+          <button
+            type="button"
+            className="lc-win-btn"
+            aria-label={isMaximized || isMinimized ? 'Restore live chat' : 'Maximize live chat'}
+            title={isMaximized || isMinimized ? 'Restore' : 'Maximize'}
+            onClick={(e) => {
+              e.stopPropagation();
+              setWinMode((m) => (m === 'normal' ? 'maximized' : 'normal'));
+            }}
+            style={{
+              minWidth: '28px',
+              minHeight: '28px',
+              border: 0,
+              borderRadius: '6px',
+              background: 'transparent',
+              color: 'rgba(255,255,255,0.84)',
+              fontSize: '13px',
+              fontWeight: 700,
+              lineHeight: 1,
+              cursor: 'pointer',
+              display: 'inline-grid',
+              placeItems: 'center',
+              padding: 0,
+            }}
+          >
+            {isMaximized || isMinimized ? '❐' : '□'}
+          </button>
+        </span>
+      </div>
+
+      {!isMinimized && (
         <div
           ref={listRef}
           role="log"
@@ -328,7 +541,9 @@ export function LiveChat({
             display: 'flex',
             flexDirection: 'column',
             gap: '3px',
-            maxHeight: '108px',
+            flex: isMaximized ? '1 1 auto' : '0 1 auto',
+            minHeight: 0,
+            maxHeight: isMaximized ? '100%' : '108px',
             overflowY: 'auto',
             pointerEvents: 'auto',
             scrollbarWidth: 'thin',
@@ -347,9 +562,20 @@ export function LiveChat({
                 : it.avatarUrl ?? null;
 
             const isChatPost = it.kind === 'comment' || it.kind === 'question';
-            const isOwn = Boolean(currentUserId && it.userId === currentUserId && isChatPost && it.id > 0);
-            const canEdit = isOwn && nowMs - it.at <= EDIT_WINDOW_MS;
+            const isOwn = Boolean(
+              currentUserId && it.userId === currentUserId && isChatPost && it.id > 0
+            );
             const isBeingEdited = editingId !== null && editingId === it.id;
+            const isConfirmingDelete = confirmDeleteId !== null && confirmDeleteId === it.id;
+
+            const normalizedDraft = editDraft.replace(/\s+/g, ' ').trim();
+            const normalizedOrig = (it.text || '').replace(/\s+/g, ' ').trim();
+            const editCount = Array.from(editDraft).length;
+            const canSaveEdit =
+              !editSaving &&
+              normalizedDraft.length > 0 &&
+              Array.from(normalizedDraft).length <= MAX_CHARS &&
+              normalizedDraft !== normalizedOrig;
 
             return (
               <div
@@ -367,119 +593,271 @@ export function LiveChat({
                   outline: isBeingEdited ? '1.5px solid #25F4EE' : undefined,
                   wordBreak: 'break-word',
                   display: 'flex',
-                  alignItems: 'flex-start',
-                  gap: '5px',
+                  flexDirection: 'column',
+                  gap: '4px',
                 }}
               >
-                {it.userId && onOpenProfile ? (
-                  <button
-                    type="button"
-                    className="lc-avatar-btn"
-                    aria-label={`View ${it.name}'s profile`}
-                    title={`View ${it.name}'s profile`}
-                    onClick={() => onOpenProfile(it)}
-                    style={{
-                      border: 0,
-                      background: 'transparent',
-                      padding: 0,
-                      margin: 0,
-                      cursor: 'pointer',
-                      flexShrink: 0,
-                      borderRadius: '50%',
-                      display: 'inline-flex',
-                      transition: 'transform 0.12s ease',
-                    }}
-                  >
-                    <ChatAvatar src={resolvedAvatar} name={it.name} fg={palette.fg} />
-                  </button>
-                ) : (
-                  <ChatAvatar src={resolvedAvatar} name={it.name} fg={palette.fg} />
-                )}
-                <span style={{ minWidth: 0, flex: 1 }}>
-                  {d.icon && (
-                    <span
+                <div style={{ display: 'flex', alignItems: 'flex-start', gap: '5px' }}>
+                  {it.userId && onOpenProfile ? (
+                    <button
+                      type="button"
+                      className="lc-avatar-btn"
+                      aria-label={`View ${it.name}'s profile`}
+                      title={`View ${it.name}'s profile`}
+                      onClick={() => onOpenProfile(it)}
                       style={{
-                        marginRight: '4px',
-                        color:
-                          it.kind === 'question'
-                            ? palette.fg === '#0B0F17'
-                              ? '#0B0F17'
-                              : '#25F4EE'
-                            : d.accent,
-                        fontWeight: 800,
+                        border: 0,
+                        background: 'transparent',
+                        padding: 0,
+                        margin: 0,
+                        cursor: 'pointer',
+                        flexShrink: 0,
+                        borderRadius: '50%',
+                        display: 'inline-flex',
+                        transition: 'transform 0.12s ease',
                       }}
                     >
-                      {d.icon}
-                    </span>
+                      <ChatAvatar src={resolvedAvatar} name={it.name} fg={palette.fg} />
+                    </button>
+                  ) : (
+                    <ChatAvatar src={resolvedAvatar} name={it.name} fg={palette.fg} />
                   )}
-                  <span style={{ opacity: isChatPost ? 1 : 0.92 }}>{d.body}</span>
-                </span>
-                {isOwn && (
-                  <span
+
+                  {isBeingEdited ? (
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '4px', marginBottom: '3px' }}>
+                        <RoleTag role={it.role} />
+                        <b>{it.name}</b>
+                      </div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '3px' }}>
+                        <input
+                          ref={editInputRef}
+                          type="text"
+                          maxLength={MAX_CHARS}
+                          value={editDraft}
+                          onChange={(e) => setEditDraft(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              void saveEdit(it);
+                            } else if (e.key === 'Escape') {
+                              e.preventDefault();
+                              cancelEdit();
+                            }
+                          }}
+                          aria-label="Edit chat message"
+                          style={{
+                            flex: 1,
+                            minWidth: 0,
+                            height: '24px',
+                            borderRadius: '7px',
+                            border: '1px solid rgba(255,255,255,0.45)',
+                            background: 'rgba(1,1,1,0.55)',
+                            color: '#FFFFFF',
+                            fontSize: '11.5px',
+                            padding: '0 6px',
+                            outline: 'none',
+                          }}
+                        />
+                        <span
+                          className="tabular"
+                          style={{
+                            fontSize: '9px',
+                            fontWeight: 700,
+                            opacity: 0.85,
+                            flexShrink: 0,
+                          }}
+                        >
+                          {editCount}/{MAX_CHARS}
+                        </span>
+                        <button
+                          type="button"
+                          aria-label="Save edited message"
+                          title="Save"
+                          disabled={!canSaveEdit}
+                          onClick={() => void saveEdit(it)}
+                          style={{
+                            minWidth: '22px',
+                            height: '22px',
+                            border: 0,
+                            borderRadius: '6px',
+                            background: canSaveEdit ? '#25F4EE' : 'rgba(255,255,255,0.2)',
+                            color: canSaveEdit ? '#0B0F17' : 'rgba(255,255,255,0.55)',
+                            fontSize: '12px',
+                            fontWeight: 800,
+                            cursor: canSaveEdit ? 'pointer' : 'default',
+                            padding: '0 4px',
+                            flexShrink: 0,
+                          }}
+                        >
+                          ✓
+                        </button>
+                        <button
+                          type="button"
+                          aria-label="Cancel editing"
+                          title="Cancel"
+                          onClick={cancelEdit}
+                          style={{
+                            minWidth: '22px',
+                            height: '22px',
+                            border: 0,
+                            borderRadius: '6px',
+                            background: 'rgba(1,1,1,0.45)',
+                            color: '#FFFFFF',
+                            fontSize: '11px',
+                            fontWeight: 800,
+                            cursor: 'pointer',
+                            padding: '0 4px',
+                            flexShrink: 0,
+                          }}
+                        >
+                          ✕
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <>
+                      <span style={{ minWidth: 0, flex: 1 }}>
+                        {d.icon && (
+                          <span
+                            style={{
+                              marginRight: '4px',
+                              color:
+                                it.kind === 'question'
+                                  ? palette.fg === '#0B0F17'
+                                    ? '#0B0F17'
+                                    : '#25F4EE'
+                                  : d.accent,
+                              fontWeight: 800,
+                            }}
+                          >
+                            {d.icon}
+                          </span>
+                        )}
+                        <span style={{ opacity: isChatPost ? 1 : 0.92 }}>{d.body}</span>
+                      </span>
+
+                      {isOwn && !isConfirmingDelete && (
+                        <span
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '3px',
+                            flexShrink: 0,
+                            marginLeft: '2px',
+                            marginTop: '1px',
+                          }}
+                        >
+                          {onEdit && (
+                            <button
+                              type="button"
+                              className="lc-act-btn"
+                              aria-label="Edit message"
+                              title="Edit message"
+                              onClick={() => startEdit(it)}
+                              style={{
+                                border: 0,
+                                background: 'transparent',
+                                color: palette.fg,
+                                opacity: 0.82,
+                                padding: '2px',
+                                cursor: 'pointer',
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                              }}
+                            >
+                              <Pencil size={10.5} strokeWidth={2.3} />
+                            </button>
+                          )}
+                          {onDelete && (
+                            <button
+                              type="button"
+                              className="lc-act-btn"
+                              aria-label="Delete message"
+                              title="Delete message"
+                              onClick={() => {
+                                if (editingId === it.id) cancelEdit();
+                                setConfirmDeleteId(it.id);
+                              }}
+                              style={{
+                                border: 0,
+                                background: 'transparent',
+                                color: palette.fg,
+                                opacity: 0.82,
+                                padding: '2px',
+                                cursor: 'pointer',
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                              }}
+                            >
+                              <Trash2 size={10.5} strokeWidth={2.3} />
+                            </button>
+                          )}
+                        </span>
+                      )}
+                    </>
+                  )}
+                </div>
+
+                {isConfirmingDelete && (
+                  <div
                     style={{
-                      display: 'inline-flex',
+                      display: 'flex',
                       alignItems: 'center',
-                      gap: '3px',
-                      flexShrink: 0,
-                      marginLeft: '2px',
-                      marginTop: '1px',
+                      justifyContent: 'flex-end',
+                      gap: '5px',
+                      paddingTop: '2px',
+                      borderTop: '1px solid rgba(255,255,255,0.2)',
+                      fontSize: '10.5px',
+                      fontWeight: 700,
                     }}
                   >
-                    {canEdit && onEdit && (
-                      <button
-                        type="button"
-                        className="lc-act-btn"
-                        aria-label="Edit message"
-                        title="Edit & repost (within 1 min)"
-                        onClick={() => startEdit(it)}
-                        style={{
-                          border: 0,
-                          background: 'transparent',
-                          color: palette.fg,
-                          opacity: 0.78,
-                          padding: '1px',
-                          cursor: 'pointer',
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                        }}
-                      >
-                        <Pencil size={10.5} strokeWidth={2.3} />
-                      </button>
-                    )}
-                    {onDelete && (
-                      <button
-                        type="button"
-                        className="lc-act-btn"
-                        aria-label="Delete message"
-                        title="Delete message"
-                        onClick={() => {
-                          if (editingId === it.id) cancelEdit();
-                          void onDelete(it.id);
-                        }}
-                        style={{
-                          border: 0,
-                          background: 'transparent',
-                          color: palette.fg,
-                          opacity: 0.78,
-                          padding: '1px',
-                          cursor: 'pointer',
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                        }}
-                      >
-                        <Trash2 size={10.5} strokeWidth={2.3} />
-                      </button>
-                    )}
-                  </span>
+                    <span>Delete?</span>
+                    <button
+                      type="button"
+                      disabled={deletingId === it.id}
+                      onClick={() => void confirmDelete(it.id)}
+                      style={{
+                        border: 0,
+                        borderRadius: '6px',
+                        background: '#010101',
+                        color: '#FE2C55',
+                        fontSize: '10.5px',
+                        fontWeight: 800,
+                        padding: '2px 7px',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      Yes
+                    </button>
+                    <button
+                      type="button"
+                      disabled={deletingId === it.id}
+                      onClick={() => setConfirmDeleteId(null)}
+                      style={{
+                        border: 0,
+                        borderRadius: '6px',
+                        background: 'rgba(255,255,255,0.22)',
+                        color: palette.fg,
+                        fontSize: '10.5px',
+                        fontWeight: 800,
+                        padding: '2px 7px',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      No
+                    </button>
+                  </div>
                 )}
               </div>
             );
           })}
         </div>
       )}
-      {open && hasNew && (
+
+      {!isMinimized && hasNew && (
         <div style={{ display: 'flex', justifyContent: 'flex-start', pointerEvents: 'auto' }}>
           <button
             type="button"
@@ -499,152 +877,89 @@ export function LiveChat({
           </button>
         </div>
       )}
-      {open && editingId !== null && (
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: '6px',
-            background: 'rgba(13,15,23,0.88)',
-            border: '1px solid rgba(37,244,238,0.45)',
-            color: '#25F4EE',
-            fontSize: '10px',
-            fontWeight: 700,
-            padding: '2px 8px',
-            borderRadius: '8px',
-            pointerEvents: 'auto',
-          }}
-        >
-          <span>✎ Editing message</span>
+
+      {!isMinimized && (
+        <div style={{ display: 'flex', gap: '4px', pointerEvents: 'auto', alignItems: 'center', flexShrink: 0 }}>
+          <input
+            value={text}
+            maxLength={MAX_CHARS}
+            onChange={(e) => setText(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') send();
+            }}
+            placeholder={question ? 'Ask a question…' : 'Say something…'}
+            aria-label="Live chat message"
+            style={{
+              flex: 1,
+              minWidth: 0,
+              height: '28px',
+              borderRadius: '14px',
+              border: '1px solid rgba(255,255,255,0.16)',
+              background: 'rgba(0,0,0,0.52)',
+              color: '#fff',
+              fontSize: '13px',
+              padding: '0 9px',
+              outline: 'none',
+            }}
+          />
+          {text.length > 0 && (
+            <span
+              className="tabular"
+              style={{
+                fontSize: '9.5px',
+                fontWeight: 700,
+                color: charCount >= 90 ? '#FE2C55' : 'rgba(255,255,255,0.55)',
+                flexShrink: 0,
+              }}
+            >
+              {charCount}/{MAX_CHARS}
+            </span>
+          )}
           <button
             type="button"
-            onClick={cancelEdit}
+            aria-label="Ask as a question"
+            aria-pressed={question}
+            onClick={() => setQuestion((v) => !v)}
             style={{
-              border: 0,
-              background: 'transparent',
-              color: '#FFFFFF',
-              fontSize: '10px',
-              fontWeight: 700,
-              cursor: 'pointer',
+              width: '26px',
+              height: '26px',
+              borderRadius: '50%',
+              border: `1px solid ${question ? '#25F4EE' : 'rgba(255,255,255,0.16)'}`,
+              background: question ? 'rgba(37,244,238,0.28)' : 'rgba(0,0,0,0.52)',
+              color: '#fff',
+              fontSize: '12px',
+              fontWeight: 800,
               padding: 0,
+              cursor: 'pointer',
+              flexShrink: 0,
             }}
           >
-            Cancel
+            Q
+          </button>
+          <button
+            type="button"
+            aria-label="Send"
+            title="Send"
+            disabled={!text.trim() || charCount > MAX_CHARS}
+            onClick={send}
+            style={{
+              width: '26px',
+              height: '26px',
+              borderRadius: '50%',
+              border: 'none',
+              background: '#FE2C55',
+              color: '#fff',
+              fontSize: '13px',
+              padding: 0,
+              cursor: 'pointer',
+              flexShrink: 0,
+              opacity: !text.trim() || charCount > MAX_CHARS ? 0.5 : 1,
+            }}
+          >
+            ➤
           </button>
         </div>
       )}
-      <div style={{ display: 'flex', gap: '4px', pointerEvents: 'auto', alignItems: 'center' }}>
-        <button
-          type="button"
-          aria-label={open ? 'Hide live chat' : 'Show live chat'}
-          onClick={() => setOpen((v) => !v)}
-          style={{
-            width: '26px',
-            height: '26px',
-            borderRadius: '50%',
-            border: '1px solid rgba(255,255,255,0.16)',
-            background: 'rgba(0,0,0,0.52)',
-            color: '#fff',
-            fontSize: '12px',
-            padding: 0,
-            cursor: 'pointer',
-            flexShrink: 0,
-          }}
-        >
-          💬
-        </button>
-        {open && (
-          <>
-            <input
-              ref={inputRef}
-              value={text}
-              maxLength={MAX_CHARS}
-              onChange={(e) => setText(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') send();
-                if (e.key === 'Escape' && editingId !== null) cancelEdit();
-              }}
-              placeholder={
-                editingId !== null
-                  ? 'Edit & repost…'
-                  : question
-                    ? 'Ask a question…'
-                    : 'Say something…'
-              }
-              aria-label="Live chat message"
-              style={{
-                flex: 1,
-                minWidth: 0,
-                height: '28px',
-                borderRadius: '14px',
-                border: `1px solid ${editingId !== null ? '#25F4EE' : 'rgba(255,255,255,0.16)'}`,
-                background: 'rgba(0,0,0,0.52)',
-                color: '#fff',
-                fontSize: '13px',
-                padding: '0 9px',
-                outline: 'none',
-              }}
-            />
-            {text.length > 0 && (
-              <span
-                className="tabular"
-                style={{
-                  fontSize: '9.5px',
-                  fontWeight: 700,
-                  color: charCount >= 90 ? '#FE2C55' : 'rgba(255,255,255,0.55)',
-                  flexShrink: 0,
-                }}
-              >
-                {charCount}/{MAX_CHARS}
-              </span>
-            )}
-            <button
-              type="button"
-              aria-label="Ask as a question"
-              aria-pressed={question}
-              onClick={() => setQuestion((v) => !v)}
-              style={{
-                width: '26px',
-                height: '26px',
-                borderRadius: '50%',
-                border: `1px solid ${question ? '#25F4EE' : 'rgba(255,255,255,0.16)'}`,
-                background: question ? 'rgba(37,244,238,0.28)' : 'rgba(0,0,0,0.52)',
-                color: '#fff',
-                fontSize: '12px',
-                fontWeight: 800,
-                padding: 0,
-                cursor: 'pointer',
-                flexShrink: 0,
-              }}
-            >
-              Q
-            </button>
-            <button
-              type="button"
-              aria-label={editingId !== null ? 'Repost edited message' : 'Send'}
-              title={editingId !== null ? 'Repost edited message' : 'Send'}
-              disabled={!text.trim() || charCount > MAX_CHARS}
-              onClick={send}
-              style={{
-                width: '26px',
-                height: '26px',
-                borderRadius: '50%',
-                border: 'none',
-                background: editingId !== null ? '#25F4EE' : '#FE2C55',
-                color: editingId !== null ? '#0B0F17' : '#fff',
-                fontSize: '13px',
-                padding: 0,
-                cursor: 'pointer',
-                flexShrink: 0,
-                opacity: !text.trim() || charCount > MAX_CHARS ? 0.5 : 1,
-              }}
-            >
-              {editingId !== null ? '✓' : '➤'}
-            </button>
-          </>
-        )}
-      </div>
     </div>
   );
 }

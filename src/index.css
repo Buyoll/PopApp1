@@ -1110,12 +1110,13 @@ textarea:focus-visible {
   box-shadow: 0 0 0 5px rgba(254, 44, 85, 0.28), 0 4px 12px rgba(0, 0, 0, 0.48);
   font: inherit;
   font-weight: 800;
-  display: grid;
+  display: inline-grid;
   place-items: center;
   cursor: pointer;
   padding: 0;
   position: relative;
   z-index: 4;
+  white-space: nowrap;
   transition: transform 0.15s ease;
 }
 
@@ -1141,11 +1142,28 @@ textarea:focus-visible {
   font-size: 14px;
 }
 
+.ml-cluster.has-role {
+  width: auto;
+  border-radius: 999px;
+  padding: 0 8px;
+}
+
+.ml-cluster.sm.has-role {
+  min-width: 40px;
+}
+
+.ml-cluster.md.has-role {
+  min-width: 48px;
+}
+
+.ml-cluster.lg.has-role {
+  min-width: 56px;
+}
+
 .ml-star-badge {
   position: absolute;
   bottom: -9px;
-  left: 50%;
-  transform: translateX(-50%);
+  left: -8px;
   display: inline-flex;
   align-items: center;
   gap: 2px;
@@ -1158,5 +1176,89 @@ textarea:focus-visible {
   line-height: 1.15;
   white-space: nowrap;
   pointer-events: none;
+  z-index: 4;
   box-shadow: 0 2px 5px rgba(0, 0, 0, 0.55);
 }
+
+.ml-role-chip {
+  position: absolute;
+  right: -10px;
+  bottom: -6px;
+  min-width: 24px;
+  height: 18px;
+  padding: 0 4px;
+  border-radius: 999px;
+  border: 2px solid #FFFFFF;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: 0.02em;
+  pointer-events: none;
+  z-index: 5;
+  box-sizing: border-box;
+  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.55);
+}
+
+.ml-role-chip.sp,
+.ml-global-pin.sp,
+.pop-role-chip.sp {
+  background: #FE2C55;
+  color: #FFFFFF;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
+}
+
+.ml-role-chip.ag,
+.ml-global-pin.ag,
+.pop-role-chip.ag {
+  background: #2563EB;
+  color: #FFFFFF;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
+}
+
+.ml-role-chip.pu,
+.ml-global-pin.pu,
+.pop-role-chip.pu {
+  background: #FACC15;
+  color: #010101;
+  text-shadow: 0 1px 1px rgba(255, 255, 255, 0.35);
+}
+
+.ml-global-pin {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 2px solid #FFFFFF;
+  box-sizing: border-box;
+  padding: 0;
+  display: inline-grid;
+  place-items: center;
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1;
+  cursor: pointer;
+  position: relative;
+  z-index: 2;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.48);
+}
+
+.pop-role-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 16px;
+  padding: 0 5px;
+  border-radius: 999px;
+  border: 1.5px solid #FFFFFF;
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: 0.02em;
+  flex-shrink: 0;
+  box-sizing: border-box;
+}
+

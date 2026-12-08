@@ -31,6 +31,7 @@ export interface AgencyPublic extends AgencyDetails {
   id: number;
   userId?: string | null;
   avatarUrl?: string | null;
+  role?: 'SP' | 'AG' | 'PU';
   name: string;
   starCount?: number;
 }
@@ -137,6 +138,229 @@ export function compressThumbnail(file: File): Promise<string> {
     };
     reader.readAsDataURL(file);
   });
+}
+
+// ---------------------------------------------------------------------------
+// Shared profile photo helpers & component (used by Public User & Agency)
+// ---------------------------------------------------------------------------
+export function resizeAvatarToDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+      reject(new Error('Please select a JPEG, PNG, or WebP image'));
+      return;
+    }
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Could not read image file'));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('Invalid or corrupted image file'));
+      img.onload = () => {
+        const maxSide = 256;
+        const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
+        const w = Math.max(1, Math.round(img.width * scale));
+        const h = Math.max(1, Math.round(img.height * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          reject(new Error('Canvas unavailable'));
+          return;
+        }
+        ctx.drawImage(img, 0, 0, w, h);
+        resolve(canvas.toDataURL('image/jpeg', 0.8));
+      };
+      img.src = String(reader.result);
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+function CircularPhotoOrInitials({
+  url,
+  initials,
+  size = 42,
+  bg,
+}: {
+  url?: string | null;
+  initials: string;
+  size?: number;
+  bg?: string;
+}) {
+  const [broken, setBroken] = useState(false);
+  useEffect(() => {
+    setBroken(false);
+  }, [url]);
+
+  if (url && !broken) {
+    return (
+      <div
+        className="av"
+        style={{
+          width: `${size}px`,
+          height: `${size}px`,
+          overflow: 'hidden',
+          padding: 0,
+          flexShrink: 0,
+        }}
+      >
+        <img
+          src={url}
+          alt=""
+          loading="lazy"
+          onError={() => setBroken(true)}
+          style={{
+            width: '100%',
+            height: '100%',
+            objectFit: 'cover',
+            borderRadius: '50%',
+            display: 'block',
+          }}
+        />
+      </div>
+    );
+  }
+  return (
+    <div
+      className="av"
+      style={{
+        width: `${size}px`,
+        height: `${size}px`,
+        fontSize: `${Math.max(12, Math.round(size * 0.34))}px`,
+        background: bg,
+        color: bg ? '#FFFFFF' : undefined,
+        flexShrink: 0,
+      }}
+    >
+      {initials}
+    </div>
+  );
+}
+
+export function ProfilePhotoSection({
+  isGuest,
+  avatarUrl,
+  initials,
+  apiFetch,
+  toast,
+  onSaved,
+  onDeleted,
+  title = 'Profile photo (optional)',
+}: {
+  isGuest?: boolean;
+  avatarUrl?: string | null;
+  initials: string;
+  apiFetch: ApiFetch;
+  toast: (t: string) => void;
+  onSaved: (res: { avatarVersion: number; avatarUrl: string }) => Promise<void> | void;
+  onDeleted: () => Promise<void> | void;
+  title?: string;
+}) {
+  const [previewDataUrl, setPreviewDataUrl] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const displayUrl = previewDataUrl || avatarUrl || null;
+
+  const handleSelectFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const dataUrl = await resizeAvatarToDataUrl(file);
+      setPreviewDataUrl(dataUrl);
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Could not load profile photo');
+    }
+  };
+
+  const handleSave = async () => {
+    if (!previewDataUrl || busy) return;
+    setBusy(true);
+    try {
+      const res = await apiFetch<{ avatarVersion: number; avatarUrl: string }>('/api/profile/photo', {
+        method: 'POST',
+        body: JSON.stringify({ imageData: previewDataUrl }),
+      });
+      setPreviewDataUrl(null);
+      await onSaved(res);
+      toast('Profile photo saved');
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Could not save profile photo');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDelete = async () => {
+    if (busy) return;
+    if (previewDataUrl && !avatarUrl) {
+      setPreviewDataUrl(null);
+      return;
+    }
+    setBusy(true);
+    try {
+      await apiFetch('/api/profile/photo', { method: 'DELETE' });
+      setPreviewDataUrl(null);
+      await onDeleted();
+      toast('Profile photo deleted');
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Could not delete profile photo');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="form-section" style={{ marginTop: '10px', marginBottom: '10px' }}>
+      <div className="form-section-title">{title}</div>
+      {isGuest ? (
+        <div className="mut">Register an account to upload a profile photo.</div>
+      ) : (
+        <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
+          <CircularPhotoOrInitials url={displayUrl} initials={initials} size={52} />
+          <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', flex: 1 }}>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/jpeg,image/png,image/webp"
+              style={{ display: 'none' }}
+              onChange={handleSelectFile}
+            />
+            <button
+              type="button"
+              className="chip"
+              disabled={busy}
+              onClick={() => fileInputRef.current?.click()}
+            >
+              {avatarUrl || previewDataUrl ? 'Change photo' : 'Upload photo'}
+            </button>
+            {previewDataUrl && (
+              <button
+                type="button"
+                className="chip on"
+                disabled={busy}
+                onClick={() => void handleSave()}
+              >
+                {busy ? 'Saving…' : 'Save'}
+              </button>
+            )}
+            {(avatarUrl || previewDataUrl) && (
+              <button
+                type="button"
+                className="chip"
+                disabled={busy}
+                style={{ color: 'var(--warn)', borderColor: 'rgba(254, 44, 85, 0.35)' }}
+                onClick={() => void handleDelete()}
+              >
+                Delete photo
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -401,6 +625,7 @@ export function AgencyCardModal({
       <div className="pop-modal" style={{ maxHeight: '90vh', overflowY: 'auto' }}>
         <div className="modal-head">
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <span className="pop-role-chip ag">AG</span>
             <span className="badge-tag" style={{ background: BLUE, color: '#fff', border: '1px solid rgba(255,255,255,0.35)' }}>
               ● Agency
             </span>
@@ -442,16 +667,34 @@ export function AgencyCardModal({
             cursor: onVisitProfile ? 'pointer' : 'default',
           }}
         >
-          {agency.thumbnail && (
+          {agency.thumbnail ? (
             <img
               src={agency.thumbnail}
               alt={`${agency.name} advert`}
               loading="lazy"
               style={{ width: '80px', height: '80px', objectFit: 'cover', borderRadius: '14px', flexShrink: 0, border: '1px solid rgba(255,255,255,0.1)' }}
             />
+          ) : (
+            <CircularPhotoOrInitials
+              url={agency.avatarUrl}
+              initials={agency.name.slice(0, 2).toUpperCase()}
+              size={56}
+              bg={BLUE}
+            />
           )}
-          <span style={{ minWidth: 0, display: 'block' }}>
-            <b style={{ fontSize: '17px', display: 'block', letterSpacing: '-0.01em' }}>{agency.name}</b>
+          <span style={{ minWidth: 0, display: 'block', flex: 1 }}>
+            <span style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+              {agency.thumbnail && (
+                <CircularPhotoOrInitials
+                  url={agency.avatarUrl}
+                  initials={agency.name.slice(0, 2).toUpperCase()}
+                  size={26}
+                  bg={BLUE}
+                />
+              )}
+              <span className="pop-role-chip ag">AG</span>
+              <b style={{ fontSize: '17px', letterSpacing: '-0.01em' }}>{agency.name}</b>
+            </span>
             <span className="mut" style={{ display: 'block', marginTop: '2px' }}>
               📍 {physicalLocation || `${agency.city}, ${agency.country}`}
             </span>
@@ -564,6 +807,7 @@ export function AgencyProfileModal({
                 ‹ Back
               </button>
             )}
+            <span className="pop-role-chip ag">AG</span>
             <span className="badge-tag" style={{ background: BLUE, color: '#fff', border: '1px solid rgba(255,255,255,0.35)' }}>
               ● Agency Profile
             </span>
@@ -590,19 +834,32 @@ export function AgencyProfileModal({
         </div>
 
         <div style={{ display: 'flex', gap: '12px', alignItems: 'center' }}>
-          {agency.thumbnail ? (
+          {agency.avatarUrl ? (
+            <CircularPhotoOrInitials
+              url={agency.avatarUrl}
+              initials={agency.name.slice(0, 2).toUpperCase()}
+              size={64}
+              bg={BLUE}
+            />
+          ) : agency.thumbnail ? (
             <img
               src={agency.thumbnail}
               alt={agency.name}
               style={{ width: '84px', height: '84px', objectFit: 'cover', borderRadius: '14px', flexShrink: 0, border: '1px solid rgba(255,255,255,0.12)' }}
             />
           ) : (
-            <div className="av" style={{ width: '64px', height: '64px', background: BLUE, color: '#fff', fontSize: '20px' }}>
-              {agency.name.slice(0, 2).toUpperCase()}
-            </div>
+            <CircularPhotoOrInitials
+              url={null}
+              initials={agency.name.slice(0, 2).toUpperCase()}
+              size={64}
+              bg={BLUE}
+            />
           )}
           <div style={{ minWidth: 0 }}>
-            <h1 style={{ margin: 0, fontSize: '20px' }}>{agency.name}</h1>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+              <span className="pop-role-chip ag">AG</span>
+              <h1 style={{ margin: 0, fontSize: '20px' }}>{agency.name}</h1>
+            </div>
             <div className="mut" style={{ marginTop: '2px' }}>
               {agency.city}{agency.state ? `, ${agency.state}` : ''}, {agency.country}
             </div>
@@ -721,12 +978,24 @@ export function AgencyList({
           >
             <button
               type="button"
-              style={{ display: 'flex', gap: '12px', width: '100%', textAlign: 'left', background: 'transparent', border: 0, color: 'inherit', padding: 0, cursor: 'pointer' }}
+              style={{ display: 'flex', gap: '12px', width: '100%', textAlign: 'left', background: 'transparent', border: 0, color: 'inherit', padding: 0, cursor: 'pointer', alignItems: 'center' }}
               onClick={() => onOpen(a.id)}
             >
-              {a.thumbnail && <img src={a.thumbnail} alt="" loading="lazy" style={{ width: '58px', height: '58px', objectFit: 'cover', borderRadius: '12px', flexShrink: 0, border: '1px solid rgba(255,255,255,0.1)' }} />}
+              {a.thumbnail ? (
+                <img src={a.thumbnail} alt="" loading="lazy" style={{ width: '58px', height: '58px', objectFit: 'cover', borderRadius: '12px', flexShrink: 0, border: '1px solid rgba(255,255,255,0.1)' }} />
+              ) : (
+                <CircularPhotoOrInitials
+                  url={a.avatarUrl}
+                  initials={a.name.slice(0, 2).toUpperCase()}
+                  size={48}
+                  bg={BLUE}
+                />
+              )}
               <span style={{ minWidth: 0 }}>
-                <b style={{ fontSize: '15px' }}>{a.name}</b>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                  <span className="pop-role-chip ag">AG</span>
+                  <b style={{ fontSize: '15px' }}>{a.name}</b>
+                </span>
                 <span className="mut" style={{ display: 'block', marginTop: '2px' }}>{a.address ? `${a.address}, ` : ''}{a.city}, {a.country}</span>
                 <span style={{ display: 'block', fontSize: '12.5px', marginTop: '3px', color: 'rgba(255,255,255,0.86)' }}>{a.description.slice(0, 80)}{a.description.length > 80 ? '…' : ''}</span>
                 <span className="mut tabular" style={{ display: 'block', marginTop: '3px' }}>📞 {a.phone}</span>
@@ -754,12 +1023,17 @@ export function AgencyList({
 export function AgencyOwnerPanel({
   agency,
   name,
+  avatarUrl,
+  isGuest,
   starCount,
   balance,
   subscribed,
   daysLeft,
   subCost,
   apiFetch,
+  toast,
+  onPhotoSaved,
+  onPhotoDeleted,
   historyKey,
   inbox,
   onReplyChat,
@@ -769,12 +1043,17 @@ export function AgencyOwnerPanel({
 }: {
   agency: AgencyDetails;
   name: string;
+  avatarUrl?: string | null;
+  isGuest?: boolean;
   starCount?: number;
   balance: number;
   subscribed: boolean;
   daysLeft: number;
   subCost: number;
   apiFetch: ApiFetch;
+  toast: (t: string) => void;
+  onPhotoSaved: (res: { avatarVersion: number; avatarUrl: string }) => Promise<void> | void;
+  onPhotoDeleted: () => Promise<void> | void;
   historyKey: string;
   inbox?: InboxThread[];
   onReplyChat?: (thread: InboxThread) => void;
@@ -804,19 +1083,42 @@ export function AgencyOwnerPanel({
             ? 'Subscription active — click POST to go to the service provider list & map'
             : 'Advert hidden';
 
+  const initials =
+    name
+      .split(/\s+/)
+      .filter(Boolean)
+      .slice(0, 2)
+      .map((w) => w[0]?.toUpperCase() || '')
+      .join('') || 'AG';
+
   return (
     <>
       <div className="dash-header">
-        <div className="grow">
-          <div className="dash-kicker">Agency Workspace</div>
-          <h1 style={{ margin: 0 }}>{name}</h1>
-          <div className="mut">Agency dashboard</div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0, flex: 1 }}>
+          <CircularPhotoOrInitials url={avatarUrl} initials={initials} size={46} bg={BLUE} />
+          <div className="grow">
+            <div className="dash-kicker">Agency Workspace</div>
+            <h1 style={{ margin: 0 }}>{name}</h1>
+            <div className="mut">Agency dashboard</div>
+          </div>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
           <StarSummaryBadge count={starCount ?? 0} />
+          <span className="pop-role-chip ag">AG</span>
           <span className="badge-tag" style={{ background: BLUE, color: '#fff', border: '1px solid rgba(255,255,255,0.35)' }}>● Agency</span>
         </div>
       </div>
+
+      <ProfilePhotoSection
+        isGuest={isGuest}
+        avatarUrl={avatarUrl}
+        initials={initials}
+        apiFetch={apiFetch}
+        toast={toast}
+        onSaved={onPhotoSaved}
+        onDeleted={onPhotoDeleted}
+        title="Agency profile photo (optional)"
+      />
 
       <div className={`alert-card ${agency.published ? 'ok' : 'warn'}`} style={{ marginTop: 0 }}>
         <div className="dash-kicker">Status</div>
@@ -921,7 +1223,12 @@ export function AgencyOwnerPanel({
                     <div className="av">{t.userInitials}</div>
                   )}
                   <div className="grow">
-                    <b>{t.userName}</b>{' '}
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', flexWrap: 'wrap' }}>
+                      <span className={`pop-role-chip ${t.userRole === 'provider' ? 'sp' : 'pu'}`}>
+                        {t.userRole === 'provider' ? 'SP' : 'PU'}
+                      </span>
+                      <b>{t.userName}</b>
+                    </span>{' '}
                     <span className="mut">· {t.userRole === 'provider' ? 'Service Provider' : 'Public User'}</span>
                     <div className="mut">{t.lastSender === 'p' ? 'You: ' : ''}{t.lastMessage}</div>
                   </div>
