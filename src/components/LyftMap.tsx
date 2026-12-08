@@ -213,17 +213,6 @@ interface SpiderfyState {
   pinKeys: string[];
 }
 
-function supportsWebGL2(): boolean {
-  try {
-    if (typeof window === 'undefined' || !window.WebGL2RenderingContext) return false;
-    const c = document.createElement('canvas');
-    const gl = c.getContext('webgl2', { failIfMajorPerformanceCaveat: true });
-    return Boolean(gl);
-  } catch {
-    return false;
-  }
-}
-
 function worldSizeAt(zoom: number): number {
   return 256 * Math.pow(2, zoom);
 }
@@ -334,16 +323,6 @@ function appendStarBadgeDom(parent: HTMLElement, starCount: number) {
   parent.appendChild(badge);
 }
 
-function StarBadgeReact({ count }: { count: number }) {
-  if (!count || count <= 0) return null;
-  const tier = getStarTier(count);
-  return (
-    <span className="ml-star-badge" style={{ color: tier.color }}>
-      {tier.tier === 'diamond' ? '◆' : '★'} {formatStarCount(count)}
-    </span>
-  );
-}
-
 const ROLE_FULL_NAME: Record<PinRoleCode, string> = {
   SP: 'Service Provider',
   AG: 'Agency',
@@ -386,6 +365,16 @@ function setPinRoleChipDom(parent: HTMLElement, role: PinRoleCode) {
   chip.setAttribute('aria-hidden', 'true');
   chip.textContent = role;
   parent.appendChild(chip);
+}
+
+function StarBadgeReact({ count }: { count: number }) {
+  if (!count || count <= 0) return null;
+  const tier = getStarTier(count);
+  return (
+    <span className="ml-star-badge" style={{ color: tier.color }}>
+      {tier.tier === 'diamond' ? '◆' : '★'} {formatStarCount(count)}
+    </span>
+  );
 }
 
 function PinRoleChipReact({ role }: { role: PinRoleCode }) {
@@ -445,7 +434,7 @@ export function LyftMap({
     lng: NAIROBI_CENTER.lng,
   });
 
-  const [fallbackMode, setFallbackMode] = useState<boolean>(() => !supportsWebGL2());
+  const [noWebgl, setNoWebgl] = useState(false);
   const [fbCenter, setFbCenter] = useState<{ lat: number; lng: number }>({
     lat: NAIROBI_CENTER.lat,
     lng: NAIROBI_CENTER.lng,
@@ -655,7 +644,7 @@ export function LyftMap({
   }, []);
 
   // Collapse spiderfy if zoomed away
-  const activeZoom = fallbackMode ? fbZoom : mlView.zoom;
+  const activeZoom = noWebgl ? fbZoom : mlView.zoom;
   useEffect(() => {
     if (spiderfy && Math.abs(activeZoom - spiderfy.zoom) > 0.25) {
       setSpiderfy(null);
@@ -664,10 +653,10 @@ export function LyftMap({
 
   // Compute rendered items: clusters, co-located groups, individual pins, and active spiderfy fan
   const computedRender = useMemo(() => {
-    const zoom = fallbackMode ? fbZoom : mlView.zoom;
+    const zoom = noWebgl ? fbZoom : mlView.zoom;
     const zInt = Math.max(0, Math.min(18, Math.floor(zoom)));
     let bounds = mlView.bounds;
-    if (fallbackMode) {
+    if (noWebgl) {
       const ws = worldSizeAt(fbZoom);
       const cx = lngToWorldX(fbCenter.lng, ws);
       const cy = latToWorldY(fbCenter.lat, ws);
@@ -774,11 +763,11 @@ export function LyftMap({
     }
 
     return { clusters, singles, spiderItems };
-  }, [fallbackMode, fbZoom, fbCenter, fbSize, mlView, clusterIndex, pinByKey, spiderfy]);
+  }, [noWebgl, fbZoom, fbCenter, fbSize, mlView, clusterIndex, pinByKey, spiderfy]);
 
-  // Initialize MapLibre when WebGL2 is available; fall back gracefully if GPU/WebGL2 initialization fails.
+  // Initialize MapLibre GL JS with OpenFreeMap Liberty style (no API key)
   useEffect(() => {
-    if (fallbackMode || !containerRef.current || mapRef.current) return;
+    if (noWebgl || !containerRef.current || mapRef.current) return;
 
     let map: maplibregl.Map;
     try {
@@ -790,14 +779,14 @@ export function LyftMap({
         attributionControl: false,
       });
     } catch {
-      setFallbackMode(true);
+      setNoWebgl(true);
       return;
     }
 
     map.on('error', (ev) => {
       const msg = String((ev as { error?: { message?: string } })?.error?.message || '');
-      if (/webgl|gpu|context/i.test(msg)) {
-        setFallbackMode(true);
+      if (!styleReadyRef.current && /webgl|gpu|webgl2|failed to initialize/i.test(msg)) {
+        setNoWebgl(true);
       }
     });
 
@@ -897,11 +886,11 @@ export function LyftMap({
       map.remove();
       mapRef.current = null;
     };
-  }, [fallbackMode]);
+  }, [noWebgl]);
 
-  // Fallback mode: track container dimensions, auto-recenter on major GPS jump, and report viewport bounds
+  // Track container dimensions & viewport bounds only when browser lacks WebGL2
   useEffect(() => {
-    if (!fallbackMode || !containerRef.current) return;
+    if (!noWebgl || !containerRef.current) return;
     const el = containerRef.current;
     const updateSize = () => {
       const rect = el.getBoundingClientRect();
@@ -917,10 +906,10 @@ export function LyftMap({
     }
     window.addEventListener('resize', updateSize);
     return () => window.removeEventListener('resize', updateSize);
-  }, [fallbackMode]);
+  }, [noWebgl]);
 
   useEffect(() => {
-    if (!fallbackMode) return;
+    if (!noWebgl) return;
     const jumped = Math.hypot(
       userLng - lastAutoCenteredRef.current.lng,
       userLat - lastAutoCenteredRef.current.lat
@@ -931,10 +920,10 @@ export function LyftMap({
       setFbZoom(16);
       setMapMoved(false);
     }
-  }, [fallbackMode, userLat, userLng, locationOn]);
+  }, [noWebgl, userLat, userLng, locationOn]);
 
   useEffect(() => {
-    if (!fallbackMode) return;
+    if (!noWebgl) return;
     const ws = worldSizeAt(fbZoom);
     const cx = lngToWorldX(fbCenter.lng, ws);
     const cy = latToWorldY(fbCenter.lat, ws);
@@ -945,7 +934,7 @@ export function LyftMap({
     viewportCbRef.current?.({ w, s, e, n });
     const dist = Math.hypot(fbCenter.lng - userLng, fbCenter.lat - userLat);
     setMapMoved(dist > 0.0004);
-  }, [fallbackMode, fbCenter, fbZoom, fbSize, userLat, userLng]);
+  }, [noWebgl, fbCenter, fbZoom, fbSize, userLat, userLng]);
 
   const ownRoleCode: PinRoleCode | null =
     activeRole === 'public'
@@ -957,7 +946,7 @@ export function LyftMap({
   // Own marker (blue/yellow/red) + 100 m geofence + auto-recenter when real GPS moves significantly
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || fallbackMode) return;
+    if (!map || noWebgl) return;
 
     if (!userElRef.current) {
       const el = document.createElement('div');
@@ -1021,7 +1010,7 @@ export function LyftMap({
     };
     if (styleReadyRef.current) updateFence();
   }, [
-    fallbackMode,
+    noWebgl,
     userLat,
     userLng,
     locationOn,
@@ -1036,7 +1025,7 @@ export function LyftMap({
   // Arrival line (no external routing API)
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || fallbackMode || !styleReadyRef.current) return;
+    if (!map || noWebgl || !styleReadyRef.current) return;
     const src = map.getSource('active-route') as maplibregl.GeoJSONSource | undefined;
     if (!src) return;
     if (routeVisible && routeCoords.length >= 2) {
@@ -1053,12 +1042,12 @@ export function LyftMap({
     } else {
       src.setData({ type: 'FeatureCollection', features: [] });
     }
-  }, [fallbackMode, routeCoords, routeVisible]);
+  }, [noWebgl, routeCoords, routeVisible]);
 
   // Render clustered, co-located, individual, and spiderfied pins + leader lines in MapLibre
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || fallbackMode) return;
+    if (!map || noWebgl) return;
 
     clusterMarkersRef.current.forEach((mk) => mk.remove());
     clusterMarkersRef.current = [];
@@ -1278,12 +1267,12 @@ export function LyftMap({
       const src = map.getSource('spider-lines') as maplibregl.GeoJSONSource | undefined;
       src?.setData({ type: 'FeatureCollection', features: [] });
     }
-  }, [fallbackMode, computedRender, clusterIndex, spiderfy, triggerPinClick]);
+  }, [noWebgl, computedRender, clusterIndex, spiderfy, triggerPinClick]);
 
   // Moving arrival marker
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || fallbackMode) return;
+    if (!map || noWebgl) return;
 
     if (!liveMarker) {
       liveMarkerObjRef.current?.remove();
@@ -1312,9 +1301,9 @@ export function LyftMap({
     liveMarkerObjRef.current = new maplibregl.Marker({ element: el, anchor: 'center' })
       .setLngLat([liveMarker.lng, liveMarker.lat])
       .addTo(map);
-  }, [fallbackMode, liveMarker, stage, currentProvider, etaText]);
+  }, [noWebgl, liveMarker, stage, currentProvider, etaText]);
 
-  // Projection helpers for the 2D fallback map
+  // Projection helpers used only when WebGL2 is unavailable
   const ws = worldSizeAt(fbZoom);
   const centerWorldX = lngToWorldX(fbCenter.lng, ws);
   const centerWorldY = latToWorldY(fbCenter.lat, ws);
@@ -1322,7 +1311,6 @@ export function LyftMap({
     x: fbSize.w / 2 + (lngToWorldX(lng, ws) - centerWorldX),
     y: fbSize.h / 2 + (latToWorldY(lat, ws) - centerWorldY),
   });
-
   const metersPerPixel =
     (156543.03392 * Math.cos((userLat * Math.PI) / 180)) / Math.pow(2, fbZoom);
   const geofencePx = Math.max(8, 100 / metersPerPixel);
@@ -1330,7 +1318,7 @@ export function LyftMap({
 
   const handleZoomIn = () => {
     setSpiderfy(null);
-    if (fallbackMode) {
+    if (noWebgl) {
       setFbZoom((z) => Math.min(19, z + 1));
     } else {
       mapRef.current?.zoomIn({ duration: 250 });
@@ -1339,7 +1327,7 @@ export function LyftMap({
 
   const handleZoomOut = () => {
     setSpiderfy(null);
-    if (fallbackMode) {
+    if (noWebgl) {
       setFbZoom((z) => Math.max(2, z - 1));
     } else {
       mapRef.current?.zoomOut({ duration: 250 });
@@ -1348,7 +1336,7 @@ export function LyftMap({
 
   const handleRecenter = () => {
     setSpiderfy(null);
-    if (fallbackMode) {
+    if (noWebgl) {
       setFbCenter({ lat: userLat, lng: userLng });
       setFbZoom(16);
       setMapMoved(false);
@@ -1541,7 +1529,7 @@ export function LyftMap({
 
   return (
     <>
-      {!fallbackMode ? (
+      {!noWebgl ? (
         <div ref={containerRef} id="map-canvas" style={{ width: '100%', height: '100%' }} />
       ) : (
         <div
@@ -1587,17 +1575,12 @@ export function LyftMap({
             height: '100%',
             position: 'relative',
             overflow: 'hidden',
-            backgroundColor: '#151922',
-            backgroundImage:
-              'linear-gradient(to right, rgba(255,255,255,0.04) 1px, transparent 1px), linear-gradient(to bottom, rgba(255,255,255,0.04) 1px, transparent 1px), linear-gradient(to right, rgba(37,244,238,0.04) 1px, transparent 1px), linear-gradient(to bottom, rgba(254,44,85,0.04) 1px, transparent 1px)',
-            backgroundSize: '36px 36px, 36px 36px, 144px 144px, 144px 144px',
-            backgroundPosition: `${-centerWorldX % 36}px ${-centerWorldY % 36}px`,
+            backgroundColor: '#f8f4f0',
             touchAction: 'none',
             userSelect: 'none',
             cursor: 'grab',
           }}
         >
-          {/* 100 m geofence ring, optional active route & spiderfy leader lines */}
           <svg
             width={fbSize.w}
             height={fbSize.h}
@@ -1640,14 +1623,13 @@ export function LyftMap({
                     y1={cPt.y}
                     x2={pPt.x}
                     y2={pPt.y}
-                    stroke="rgba(255,255,255,0.75)"
+                    stroke="rgba(30,41,59,0.75)"
                     strokeWidth="1.5"
                   />
                 );
               })}
           </svg>
 
-          {/* Own pin */}
           <div
             style={{
               position: 'absolute',
@@ -1690,7 +1672,6 @@ export function LyftMap({
             </div>
           </div>
 
-          {/* Cluster bubbles */}
           {computedRender.clusters.map((cl) => {
             const pos = project(cl.lat, cl.lng);
             const roleTag = singleClusterRole(cl.leaves);
@@ -1739,10 +1720,8 @@ export function LyftMap({
             );
           })}
 
-          {/* Individual unclustered pins */}
           {computedRender.singles.map((item) => renderFallbackPin(item, item.lat, item.lng))}
 
-          {/* Active spiderfied pins + center collapse handle */}
           {spiderfy && computedRender.spiderItems.length >= 2 && (() => {
             const hubPos = project(spiderfy.centerLat, spiderfy.centerLng);
             return (
@@ -1777,7 +1756,6 @@ export function LyftMap({
             );
           })()}
 
-          {/* Moving arrival marker */}
           {liveMarker && (() => {
             const pos = project(liveMarker.lat, liveMarker.lng);
             return (
@@ -1810,7 +1788,7 @@ export function LyftMap({
         </div>
       )}
 
-      <div className="ml-scale">{fallbackMode ? '100 m · 2D Map' : '100 m · OpenFreeMap'}</div>
+      <div className="ml-scale">100 m · OpenFreeMap</div>
       <div
         style={{
           position: 'absolute',
