@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { EMOJI_FONT_STACK } from './EmojiPicker';
 import { StarButton, StarSummaryBadge } from './stars';
 
 // ---------------------------------------------------------------------------
@@ -1230,7 +1231,10 @@ export function AgencyOwnerPanel({
                       <b>{t.userName}</b>
                     </span>{' '}
                     <span className="mut">· {t.userRole === 'provider' ? 'Service Provider' : 'Public User'}</span>
-                    <div className="mut">{t.lastSender === 'p' ? 'You: ' : ''}{t.lastMessage}</div>
+                    <div className="mut" style={{ fontFamily: EMOJI_FONT_STACK }}>
+                      {t.lastSender === 'p' ? 'You: ' : ''}
+                      {t.lastMessage}
+                    </div>
                   </div>
                   <button type="button" className="chip on" onClick={() => onReplyChat(t)}>
                     Chat

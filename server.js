@@ -1188,6 +1188,30 @@ function savePublicMapLocation(u, lat, lng) {
   if (changed) scheduleMapChanged();
 }
 
+const GRAPHEME_SEGMENTER =
+  typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function'
+    ? new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+    : null;
+
+function countGraphemes(text) {
+  if (!text) return 0;
+  if (!GRAPHEME_SEGMENTER) return Array.from(text).length;
+  let count = 0;
+  for (const _seg of GRAPHEME_SEGMENTER.segment(text)) {
+    count += 1;
+  }
+  return count;
+}
+
+function normalizeChatInput(raw) {
+  if (typeof raw !== 'string') return '';
+  return raw.replace(/[ \t\r\n]+/g, ' ').trim();
+}
+
+function hasControlChars(text) {
+  return /[\u0000-\u001F\u007F-\u009F]/.test(text);
+}
+
 app.get('/api/livechat', requireAuth, (_req, res) => {
   const items = liveChat.slice(-40).map((item) => ({
     ...item,
@@ -1199,12 +1223,16 @@ app.get('/api/livechat', requireAuth, (_req, res) => {
 
 app.post('/api/livechat/comment', requireAuth, (req, res) => {
   const u = users.get(req.session.userId);
-  const text = typeof req.body?.text === 'string' ? req.body.text.replace(/\s+/g, ' ').trim() : '';
+  const text = normalizeChatInput(req.body?.text);
   if (!text) {
     res.status(400).json({ error: 'Type a message' });
     return;
   }
-  if (Array.from(text).length > 100) {
+  if (hasControlChars(text)) {
+    res.status(400).json({ error: 'Invalid characters in message' });
+    return;
+  }
+  if (countGraphemes(text) > 100) {
     res.status(400).json({ error: 'Message must be 100 characters or fewer' });
     return;
   }
@@ -1247,12 +1275,16 @@ function handleEditLiveChat(req, res) {
     res.status(403).json({ error: 'You can only edit your own chat messages' });
     return;
   }
-  const text = typeof req.body?.text === 'string' ? req.body.text.replace(/\s+/g, ' ').trim() : '';
+  const text = normalizeChatInput(req.body?.text);
   if (!text) {
     res.status(400).json({ error: 'Type a message' });
     return;
   }
-  if (Array.from(text).length > 100) {
+  if (hasControlChars(text)) {
+    res.status(400).json({ error: 'Invalid characters in message' });
+    return;
+  }
+  if (countGraphemes(text) > 100) {
     res.status(400).json({ error: 'Message must be 100 characters or fewer' });
     return;
   }
@@ -3612,7 +3644,7 @@ app.post('/api/provider/chat/:customerUserId', requireAuth, (req, res) => {
   const session = req.session;
   const customerUserId = String(req.params.customerUserId);
   const { body } = req.body || {};
-  const clean = typeof body === 'string' ? body.trim().slice(0, 500) : '';
+  const clean = normalizeChatInput(body);
 
   const myProvider = findProviderByUserId(session.userId);
   if (!myProvider) {
@@ -3625,6 +3657,14 @@ app.post('/api/provider/chat/:customerUserId', requireAuth, (req, res) => {
   }
   if (!clean) {
     res.status(400).json({ error: 'Enter a message' });
+    return;
+  }
+  if (hasControlChars(clean)) {
+    res.status(400).json({ error: 'Invalid characters in message' });
+    return;
+  }
+  if (countGraphemes(clean) > 500) {
+    res.status(400).json({ error: 'Message must be 500 characters or fewer' });
     return;
   }
 
@@ -3686,10 +3726,18 @@ app.post('/api/chat/:providerId', requireAuth, (req, res) => {
   const providerId = Number(req.params.providerId);
   const userId = req.session.userId;
   const { body } = req.body || {};
-  const clean = typeof body === 'string' ? body.trim().slice(0, 500) : '';
+  const clean = normalizeChatInput(body);
 
   if (!Number.isInteger(providerId) || !clean) {
     res.status(400).json({ error: 'Invalid message' });
+    return;
+  }
+  if (hasControlChars(clean)) {
+    res.status(400).json({ error: 'Invalid characters in message' });
+    return;
+  }
+  if (countGraphemes(clean) > 500) {
+    res.status(400).json({ error: 'Message must be 500 characters or fewer' });
     return;
   }
 

@@ -1,5 +1,13 @@
 import { Pencil, Trash2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import {
+  EMOJI_FONT_STACK,
+  EmojiPopover,
+  EmojiToggleButton,
+  countGraphemes,
+  insertEmojiAtCaret,
+  restoreCaret,
+} from './EmojiPicker';
 
 export type ChatKind = 'comment' | 'question' | 'gift' | 'like' | 'follow' | 'join';
 export type RoleCode = 'SP' | 'AG' | 'PU';
@@ -222,26 +230,37 @@ export function LiveChat({
   const [editSaving, setEditSaving] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
   const [deletingId, setDeletingId] = useState<number | null>(null);
+  const [emojiTarget, setEmojiTarget] = useState<null | 'compose' | 'edit'>(null);
 
   const listRef = useRef<HTMLDivElement | null>(null);
+  const composeInputRef = useRef<HTMLInputElement | null>(null);
+  const composeEmojiBtnRef = useRef<HTMLButtonElement | null>(null);
   const editInputRef = useRef<HTMLInputElement | null>(null);
+  const editEmojiBtnRef = useRef<HTMLButtonElement | null>(null);
   const atBottomRef = useRef(true);
   const lastTopKeyRef = useRef<string | null>(null);
   const lastSeenMinKeyRef = useRef<string | null>(null);
   const lastSendRef = useRef<{ text: string; at: number }>({ text: '', at: 0 });
 
   const shown = items.slice(-MAX_RENDERED);
-  const charCount = Array.from(text).length;
+  const charCount = countGraphemes(text);
 
   useEffect(() => {
     if (editingId !== null && !items.some((x) => x.id === editingId)) {
       setEditingId(null);
       setEditDraft('');
+      setEmojiTarget((t) => (t === 'edit' ? null : t));
     }
     if (confirmDeleteId !== null && !items.some((x) => x.id === confirmDeleteId)) {
       setConfirmDeleteId(null);
     }
   }, [items, editingId, confirmDeleteId]);
+
+  useEffect(() => {
+    if (winMode === 'minimized') {
+      setEmojiTarget(null);
+    }
+  }, [winMode]);
 
   useEffect(() => {
     const keys = shown.map((it) => it.clientId ?? String(it.id));
@@ -319,15 +338,16 @@ export function LiveChat({
   const cancelEdit = () => {
     setEditingId(null);
     setEditDraft('');
+    setEmojiTarget((t) => (t === 'edit' ? null : t));
   };
 
   const saveEdit = async (it: ChatItem) => {
     if (!onEdit || editSaving) return;
-    const normalizedDraft = editDraft.replace(/\s+/g, ' ').trim();
-    const normalizedOriginal = (it.text || '').replace(/\s+/g, ' ').trim();
+    const normalizedDraft = editDraft.replace(/[ \t\r\n]+/g, ' ').trim();
+    const normalizedOriginal = (it.text || '').replace(/[ \t\r\n]+/g, ' ').trim();
     if (
       !normalizedDraft ||
-      Array.from(normalizedDraft).length > MAX_CHARS ||
+      countGraphemes(normalizedDraft) > MAX_CHARS ||
       normalizedDraft === normalizedOriginal
     ) {
       return;
@@ -337,6 +357,7 @@ export function LiveChat({
       await onEdit(it.id, normalizedDraft, it.kind === 'question');
       setEditingId(null);
       setEditDraft('');
+      setEmojiTarget((t) => (t === 'edit' ? null : t));
     } catch {
       /* toast handled by caller */
     } finally {
@@ -356,16 +377,35 @@ export function LiveChat({
   };
 
   const send = () => {
-    const t = text.replace(/\s+/g, ' ').trim();
-    if (!t || Array.from(t).length > MAX_CHARS) return;
+    const t = text.replace(/[ \t\r\n]+/g, ' ').trim();
+    if (!t || countGraphemes(t) > MAX_CHARS) return;
 
     const now = Date.now();
     if (lastSendRef.current.text === t && now - lastSendRef.current.at < 120) return;
     lastSendRef.current = { text: t, at: now };
     setText('');
+    setEmojiTarget((prev) => (prev === 'compose' ? null : prev));
     atBottomRef.current = true;
     setHasNew(false);
     void onSend(t, question).catch(() => undefined);
+  };
+
+  const handleSelectEmoji = (emoji: string) => {
+    if (emojiTarget === 'edit') {
+      if (countGraphemes(editDraft) >= MAX_CHARS) return;
+      const { nextValue, nextCaret } = insertEmojiAtCaret(editInputRef.current, editDraft, emoji);
+      if (countGraphemes(nextValue) > MAX_CHARS) return;
+      setEditDraft(nextValue);
+      restoreCaret(editInputRef.current, nextCaret);
+      return;
+    }
+    if (emojiTarget === 'compose') {
+      if (countGraphemes(text) >= MAX_CHARS) return;
+      const { nextValue, nextCaret } = insertEmojiAtCaret(composeInputRef.current, text, emoji);
+      if (countGraphemes(nextValue) > MAX_CHARS) return;
+      setText(nextValue);
+      restoreCaret(composeInputRef.current, nextCaret);
+    }
   };
 
   const isMinimized = winMode === 'minimized';
@@ -568,13 +608,13 @@ export function LiveChat({
             const isBeingEdited = editingId !== null && editingId === it.id;
             const isConfirmingDelete = confirmDeleteId !== null && confirmDeleteId === it.id;
 
-            const normalizedDraft = editDraft.replace(/\s+/g, ' ').trim();
-            const normalizedOrig = (it.text || '').replace(/\s+/g, ' ').trim();
-            const editCount = Array.from(editDraft).length;
+            const normalizedDraft = editDraft.replace(/[ \t\r\n]+/g, ' ').trim();
+            const normalizedOrig = (it.text || '').replace(/[ \t\r\n]+/g, ' ').trim();
+            const editCount = countGraphemes(editDraft);
             const canSaveEdit =
               !editSaving &&
               normalizedDraft.length > 0 &&
-              Array.from(normalizedDraft).length <= MAX_CHARS &&
+              countGraphemes(normalizedDraft) <= MAX_CHARS &&
               normalizedDraft !== normalizedOrig;
 
             return (
@@ -585,6 +625,7 @@ export function LiveChat({
                   animation: 'lcIn 0.14s cubic-bezier(0.22, 1, 0.36, 1)',
                   background: palette.bg,
                   color: palette.fg,
+                  fontFamily: EMOJI_FONT_STACK,
                   fontSize: '11.5px',
                   lineHeight: 1.3,
                   padding: '3px 7px',
@@ -633,7 +674,6 @@ export function LiveChat({
                         <input
                           ref={editInputRef}
                           type="text"
-                          maxLength={MAX_CHARS}
                           value={editDraft}
                           onChange={(e) => setEditDraft(e.target.value)}
                           onKeyDown={(e) => {
@@ -654,17 +694,25 @@ export function LiveChat({
                             border: '1px solid rgba(255,255,255,0.45)',
                             background: 'rgba(1,1,1,0.55)',
                             color: '#FFFFFF',
+                            fontFamily: EMOJI_FONT_STACK,
                             fontSize: '11.5px',
                             padding: '0 6px',
                             outline: 'none',
                           }}
+                        />
+                        <EmojiToggleButton
+                          size={22}
+                          open={emojiTarget === 'edit'}
+                          buttonRef={editEmojiBtnRef}
+                          onToggle={() => setEmojiTarget((v) => (v === 'edit' ? null : 'edit'))}
                         />
                         <span
                           className="tabular"
                           style={{
                             fontSize: '9px',
                             fontWeight: 700,
-                            opacity: 0.85,
+                            color: editCount >= 90 ? '#FE2C55' : palette.fg,
+                            opacity: editCount >= 90 ? 1 : 0.85,
                             flexShrink: 0,
                           }}
                         >
@@ -879,10 +927,25 @@ export function LiveChat({
       )}
 
       {!isMinimized && (
+        <EmojiPopover
+          open={emojiTarget !== null}
+          anchored={emojiTarget === 'edit'}
+          triggerRef={emojiTarget === 'edit' ? editEmojiBtnRef : composeEmojiBtnRef}
+          inlineStyle={{
+            bottom: '34px',
+            left: 0,
+            width: isMaximized ? 'min(240px, 100%)' : 'min(240px, max(100%, 220px))',
+          }}
+          onSelect={handleSelectEmoji}
+          onClose={() => setEmojiTarget(null)}
+        />
+      )}
+
+      {!isMinimized && (
         <div style={{ display: 'flex', gap: '4px', pointerEvents: 'auto', alignItems: 'center', flexShrink: 0 }}>
           <input
+            ref={composeInputRef}
             value={text}
-            maxLength={MAX_CHARS}
             onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === 'Enter') send();
@@ -897,6 +960,7 @@ export function LiveChat({
               border: '1px solid rgba(255,255,255,0.16)',
               background: 'rgba(0,0,0,0.52)',
               color: '#fff',
+              fontFamily: EMOJI_FONT_STACK,
               fontSize: '13px',
               padding: '0 9px',
               outline: 'none',
@@ -915,6 +979,12 @@ export function LiveChat({
               {charCount}/{MAX_CHARS}
             </span>
           )}
+          <EmojiToggleButton
+            size={26}
+            open={emojiTarget === 'compose'}
+            buttonRef={composeEmojiBtnRef}
+            onToggle={() => setEmojiTarget((v) => (v === 'compose' ? null : 'compose'))}
+          />
           <button
             type="button"
             aria-label="Ask as a question"

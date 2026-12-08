@@ -11,6 +11,14 @@ import {
 } from './components/LyftMap';
 import { LiveChat, type ChatItem } from './LiveChat';
 import {
+  EMOJI_FONT_STACK,
+  EmojiPopover,
+  EmojiToggleButton,
+  countGraphemes,
+  insertEmojiAtCaret,
+  restoreCaret,
+} from './EmojiPicker';
+import {
   AgencyAdminPanel,
   AgencyCardModal,
   AgencyForm,
@@ -693,6 +701,7 @@ export default function App() {
   const [chatModalProvider, setChatModalProvider] = useState<Provider | null>(null);
   const [modalChatMsgs, setModalChatMsgs] = useState<[string, string][]>([]);
   const [modalChatDraft, setModalChatDraft] = useState('');
+  const [directEmojiTarget, setDirectEmojiTarget] = useState<null | 'overlay' | 'modal'>(null);
 
   const [toastMsg, setToastMsg] = useState('');
   const [toastOn, setToastOn] = useState(false);
@@ -702,8 +711,10 @@ export default function App() {
   const searchTimerRef = useRef<number | null>(null);
   const sheetRef = useRef<HTMLDivElement | null>(null);
   const msgInputRef = useRef<HTMLInputElement | null>(null);
+  const directEmojiBtnRef = useRef<HTMLButtonElement | null>(null);
   const modalChatListRef = useRef<HTMLDivElement | null>(null);
   const modalChatInputRef = useRef<HTMLInputElement | null>(null);
+  const modalEmojiBtnRef = useRef<HTMLButtonElement | null>(null);
   const photoInputRef = useRef<HTMLInputElement | null>(null);
   const setupPhotoInputRef = useRef<HTMLInputElement | null>(null);
   const socketRef = useRef<Socket | null>(null);
@@ -1997,10 +2008,45 @@ export default function App() {
     await handleOpenProviderChatModal(currentProvider);
   };
 
+  useEffect(() => {
+    setDirectEmojiTarget((prev) => {
+      if (prev === 'overlay' && overlay !== 'chat' && overlay !== 'cust_chat') return null;
+      if (prev === 'modal' && !chatModalCustomer && !chatModalProvider) return null;
+      return prev;
+    });
+  }, [overlay, chatModalCustomer, chatModalProvider]);
+
+  const handleSelectDirectEmoji = (emoji: string) => {
+    if (directEmojiTarget === 'modal') {
+      if (countGraphemes(modalChatDraft) >= 500) return;
+      const { nextValue, nextCaret } = insertEmojiAtCaret(
+        modalChatInputRef.current,
+        modalChatDraft,
+        emoji
+      );
+      if (countGraphemes(nextValue) > 500) return;
+      setModalChatDraft(nextValue);
+      restoreCaret(modalChatInputRef.current, nextCaret);
+      return;
+    }
+    if (directEmojiTarget === 'overlay') {
+      if (countGraphemes(msgDraft) >= 500) return;
+      const { nextValue, nextCaret } = insertEmojiAtCaret(msgInputRef.current, msgDraft, emoji);
+      if (countGraphemes(nextValue) > 500) return;
+      setMsgDraft(nextValue);
+      restoreCaret(msgInputRef.current, nextCaret);
+    }
+  };
+
   const handleSendChat = async () => {
-    const clean = msgDraft.trim();
+    const clean = msgDraft.replace(/[ \t\r\n]+/g, ' ').trim();
     if (!clean || !currentProvider) return;
+    if (countGraphemes(clean) > 500) {
+      toast('Message must be 500 characters or fewer');
+      return;
+    }
     setMsgDraft('');
+    setDirectEmojiTarget((v) => (v === 'overlay' ? null : v));
     setMsgs((prev) => [...prev, ['u', clean]]);
     try {
       await apiFetch(`/api/chat/${currentProvider.id}`, {
@@ -2031,9 +2077,14 @@ export default function App() {
   };
 
   const handleSendCustomerChat = async () => {
-    const clean = msgDraft.trim();
+    const clean = msgDraft.replace(/[ \t\r\n]+/g, ' ').trim();
     if (!clean || !selectedCustomer) return;
+    if (countGraphemes(clean) > 500) {
+      toast('Message must be 500 characters or fewer');
+      return;
+    }
     setMsgDraft('');
+    setDirectEmojiTarget((v) => (v === 'overlay' ? null : v));
     setMsgs((prev) => [...prev, ['p', clean]]);
     try {
       await apiFetch(`/api/provider/chat/${selectedCustomer.id}`, {
@@ -2046,10 +2097,15 @@ export default function App() {
   };
 
   const handleSendModalChat = async () => {
-    const clean = modalChatDraft.trim();
+    const clean = modalChatDraft.replace(/[ \t\r\n]+/g, ' ').trim();
     if (!clean) return;
+    if (countGraphemes(clean) > 500) {
+      toast('Message must be 500 characters or fewer');
+      return;
+    }
     if (chatModalCustomer) {
       setModalChatDraft('');
+      setDirectEmojiTarget((v) => (v === 'modal' ? null : v));
       setModalChatMsgs((prev) => [...prev, ['p', clean]]);
       try {
         await apiFetch(`/api/provider/chat/${chatModalCustomer.id}`, {
@@ -2063,6 +2119,7 @@ export default function App() {
     }
     if (chatModalProvider) {
       setModalChatDraft('');
+      setDirectEmojiTarget((v) => (v === 'modal' ? null : v));
       setModalChatMsgs((prev) => [...prev, ['u', clean]]);
       try {
         await apiFetch(`/api/chat/${chatModalProvider.id}`, {
@@ -2840,7 +2897,7 @@ export default function App() {
 
   const sendLiveChat = useCallback(
     async (text: string, isQuestion: boolean) => {
-      const cleanText = text.replace(/\s+/g, ' ').trim();
+      const cleanText = text.replace(/[ \t\r\n]+/g, ' ').trim();
       if (!cleanText) return;
       const currentUser = userRef.current;
       const seq = ++optimisticChatSeqRef.current;
@@ -2896,7 +2953,7 @@ export default function App() {
 
   const editLiveChat = useCallback(
     async (id: number, text: string, isQuestion: boolean) => {
-      const cleanText = text.replace(/\s+/g, ' ').trim();
+      const cleanText = text.replace(/[ \t\r\n]+/g, ' ').trim();
       if (!cleanText) return;
       let previousSnapshot: ChatItem | undefined;
       setLiveChatItems((prev) =>
@@ -3666,7 +3723,9 @@ export default function App() {
                         />
                         <div className="grow">
                           <b>💬 {rc.providerName}</b>
-                          <div className="mut">{rc.lastMessage}</div>
+                          <div className="mut" style={{ fontFamily: EMOJI_FONT_STACK }}>
+                            {rc.lastMessage}
+                          </div>
                         </div>
                         {targetProv && (
                           <button
@@ -3830,13 +3889,19 @@ export default function App() {
                     ref={msgInputRef}
                     id="msg"
                     className="pop-input"
-                    style={{ marginTop: 0, flex: 1 }}
+                    style={{ marginTop: 0, flex: 1, fontFamily: EMOJI_FONT_STACK }}
                     placeholder="Message"
                     value={msgDraft}
                     onChange={(e) => setMsgDraft(e.target.value)}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter') handleSendChat();
                     }}
+                  />
+                  <EmojiToggleButton
+                    size={34}
+                    open={directEmojiTarget === 'overlay'}
+                    buttonRef={directEmojiBtnRef}
+                    onToggle={() => setDirectEmojiTarget((v) => (v === 'overlay' ? null : 'overlay'))}
                   />
                   <button
                     className="btn"
@@ -5373,13 +5438,19 @@ export default function App() {
                 <input
                   ref={msgInputRef}
                   className="pop-input"
-                  style={{ marginTop: 0, flex: 1 }}
+                  style={{ marginTop: 0, flex: 1, fontFamily: EMOJI_FONT_STACK }}
                   placeholder="Message customer"
                   value={msgDraft}
                   onChange={(e) => setMsgDraft(e.target.value)}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter') handleSendCustomerChat();
                   }}
+                />
+                <EmojiToggleButton
+                  size={34}
+                  open={directEmojiTarget === 'overlay'}
+                  buttonRef={directEmojiBtnRef}
+                  onToggle={() => setDirectEmojiTarget((v) => (v === 'overlay' ? null : 'overlay'))}
                 />
                 <button
                   className="btn"
@@ -7242,8 +7313,7 @@ export default function App() {
               <input
                 ref={modalChatInputRef}
                 className="pop-input"
-                style={{ marginTop: 0, flex: 1 }}
-                maxLength={500}
+                style={{ marginTop: 0, flex: 1, fontFamily: EMOJI_FONT_STACK }}
                 placeholder={
                   chatModalCustomer
                     ? `Message ${chatModalCustomer.name}...`
@@ -7254,6 +7324,12 @@ export default function App() {
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') handleSendModalChat();
                 }}
+              />
+              <EmojiToggleButton
+                size={34}
+                open={directEmojiTarget === 'modal'}
+                buttonRef={modalEmojiBtnRef}
+                onToggle={() => setDirectEmojiTarget((v) => (v === 'modal' ? null : 'modal'))}
               />
               <button
                 type="button"
@@ -7268,6 +7344,14 @@ export default function App() {
           </div>
         </div>
       )}
+
+      <EmojiPopover
+        open={directEmojiTarget !== null}
+        anchored
+        triggerRef={directEmojiTarget === 'modal' ? modalEmojiBtnRef : directEmojiBtnRef}
+        onSelect={handleSelectDirectEmoji}
+        onClose={() => setDirectEmojiTarget(null)}
+      />
 
       {navTabs.length > 0 && (
         <nav className="pop-nav" id="nav">
